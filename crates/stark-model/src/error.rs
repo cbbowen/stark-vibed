@@ -63,16 +63,17 @@ pub enum DocError {
     #[error("document expands to more than {limit} bytes")]
     TooLarge { limit: u64 },
 
-    /// The document names a color space this build does not carry — today only
-    /// [`ColorSpaceId::Mixbox`] in a build without the `mixbox` cargo feature.
+    /// The document names a color space it cannot be opened in here — today only
+    /// [`ColorSpaceId::Mixbox`], in a build without the `mixbox` cargo feature or on a
+    /// GPU too small for it.
     ///
     /// A refusal rather than a decode error: every build has the id, since the save
     /// format's vocabulary cannot depend on a feature (§8, §19); what is missing is
-    /// the implementation. Raised by whoever *opens* the document, not by whoever
+    /// the implementation, or a device to run it on. Raised by whoever *opens* the document, not by whoever
     /// decodes it — this crate has no `mixbox` feature to consult (§2).
     #[error(
-        "this build does not support the {0:?} color space; \
-         it was compiled without the `mixbox` feature"
+        "it uses the {0:?} color space, which this GPU or this build of Stark \
+         does not support"
     )]
     UnsupportedColorSpace(ColorSpaceId),
 

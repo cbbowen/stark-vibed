@@ -36,7 +36,9 @@ pub(crate) fn make(id: ColorSpaceId) -> Option<Arc<dyn ColorSpace>> {
 }
 
 /// Whether this build can open a document in `id`'s space — [`make`] without
-/// building anything. What a frontend asks to decide which spaces to offer.
+/// building anything. A device may be able to paint in fewer
+/// ([`GpuContext::carries`](crate::GpuContext::carries)), and
+/// [`Engine::color_spaces`](crate::Engine::color_spaces) is both answers.
 ///
 /// The feature gate is the whole answer, and both read it, so a space [`make`]
 /// cannot build is a space this reports unavailable.
@@ -47,8 +49,7 @@ pub fn available(id: ColorSpaceId) -> bool {
     }
 }
 
-/// Every id this build can actually open, in a stable order — the list a "new
-/// document" picker is built from.
+/// Every id this build can actually open, in a stable order.
 pub fn all_available() -> impl Iterator<Item = ColorSpaceId> {
     [ColorSpaceId::Oklab, ColorSpaceId::Mixbox]
         .into_iter()

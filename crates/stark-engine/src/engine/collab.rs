@@ -139,7 +139,7 @@ impl Engine {
     ) -> Result<()> {
         // Before anything is disturbed, which is the whole of what the type buys:
         // `adopt` empties the document on its second line.
-        let validated = super::file::ValidatedFile::new(file)?;
+        let validated = super::file::ValidatedFile::new(self.gpu(), file)?;
         // Everything the shared log needs before it can be replayed, in the order that
         // makes it a replay rather than an approximation.
         self.adopt(&validated);

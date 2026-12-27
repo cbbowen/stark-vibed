@@ -32,7 +32,7 @@ use crate::peer::Peers;
 use crate::pictures::PictureStore;
 use crate::projection::{Memo, Revision};
 use crate::view::{Extent2, ViewTransform};
-use stark_model::{ColorSpaceId, DocError};
+use stark_model::ColorSpaceId;
 
 impl EngineShared {
     /// The shared half as a sibling is seeded from: every handle shared, and the
@@ -86,19 +86,15 @@ impl Engine {
 
     /// Build an engine in a chosen color space (§6.7).
     ///
-    /// Fails with [`DocError::UnsupportedColorSpace`] if this build does not carry
-    /// the space — today only `Mixbox` without the `mixbox` feature. A frontend that
-    /// builds its picker from
-    /// [`all_available`](crate::all_available)
-    /// never sees it.
+    /// Fails with `DocError::UnsupportedColorSpace` if this build or `gpu` does not
+    /// carry the space ([`GpuContext::carries`]).
     pub fn new_with_color_space(
         gpu: GpuContext,
         target_format: wgpu::TextureFormat,
         viewport: Extent2,
         color_space: ColorSpaceId,
     ) -> Result<Self> {
-        let color_space = crate::colorspace::make(color_space)
-            .ok_or(DocError::UnsupportedColorSpace(color_space))?;
+        let color_space = gpu.space(color_space)?;
         // The registry and the document both start on the builtin flat substrate: it
         // is all that can be built before any bytes exist. A substrate is named by the
         // hash of its height map (§6.4), so an engine with no bytes has exactly one it
