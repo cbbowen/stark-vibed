@@ -60,12 +60,13 @@ use dioxus::prelude::*;
 use stark_engine::command::DocCommand;
 use stark_model::SubstrateId;
 
-use crate::library;
 use crate::render::Renderer;
 use crate::state::{AppState, dispatch};
+use crate::{files, library, notices};
 use stark_model::ColorSpaceId;
 use stark_ui::assets::{self, Pick, Substrates};
 use stark_ui::desk::{Desk, Replacement};
+use stark_ui::files::Leaving;
 
 // --- resolving and switching ------------------------------------------------
 
@@ -260,22 +261,25 @@ pub fn resolved(state: AppState) -> Vec<(&'static assets::Shipped, Option<Substr
 /// meanwhile is a new instance this task cannot close.
 pub fn new_document(state: AppState, color: ColorSpaceId, pick: Pick, mut pending: Signal<bool>) {
     spawn(async move {
+        let Some(consent) = files::consent(state, Leaving::New).await else {
+            return pending.set(false);
+        };
         // A substrate that will not fetch opens the document smooth rather than
         // refusing to open it — and the document then honestly *says* it is smooth
         // instead of claiming a substrate it hasn't got.
         let surface = resolve_signal(state, pick).await;
-        match crate::state::replace_document(state, Replacement::New(color, surface), &[]) {
+        match crate::state::replace_document(state, consent, Replacement::New(color, surface), &[])
+        {
             Some(Ok(())) => {
                 tracing::info!(?color, ?pick, ?surface, "new document ready");
                 crate::dialogs::close(state, crate::dialogs::DialogId::NewDocument);
             }
             // Unreachable from the cards, which offer only the spaces this build
-            // carries; the dialog has nowhere to say it.
+            // carries.
             Some(Err(e)) => {
-                tracing::error!(
-                    ?color,
-                    ?surface,
-                    "cannot start a document in this space: {e}"
+                notices::say(
+                    state,
+                    format!("A new painting couldn\u{2019}t be started: {e}."),
                 );
                 pending.set(false);
             }

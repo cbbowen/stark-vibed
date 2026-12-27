@@ -34,7 +34,9 @@ use stark_net::{
 };
 use stark_ui::collab::{Peer, Phase};
 use stark_ui::desk::{Desk, Replacement};
+use stark_ui::files::Leaving;
 
+use crate::files;
 use crate::icons::icon;
 use crate::state::{AppState, root_signal};
 use crate::widgets::{Modal, ModalDone};
@@ -178,8 +180,17 @@ pub fn join(state: AppState, link: String) {
             return;
         }
     };
-    set_phase(state, Phase::Connecting);
     spawn_forever(async move {
+        // Before dialing rather than when the document arrives: a session joined and then
+        // declined would have announced this client to everyone in it.
+        let Some(consent) = files::consent(state, Leaving::Join).await else {
+            return;
+        };
+        // Another act may have taken the session's place while the question stood.
+        if *state.collab.phase.peek() != Phase::Solo {
+            return;
+        }
+        set_phase(state, Phase::Connecting);
         // Same persisted key as hosting uses: joining is not a different person.
         let id = crate::identity::get();
         // What this build ships with, offered so the host can leave it out of the
@@ -207,6 +218,7 @@ pub fn join(state: AppState, link: String) {
                 let identity = Identity::new(session.actor_id(), id.boot);
                 match crate::state::replace_document(
                     state,
+                    consent,
                     Replacement::Join(&file, identity),
                     &owed,
                 ) {

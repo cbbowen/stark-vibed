@@ -204,7 +204,7 @@ pub fn SubstrateGallery() -> Element {
             onpick: move |pick| select(state, pick),
             onremove: move |id| library::remove::<Substrates>(state, id),
             onimport: move |()| {
-                crate::platform::pick_file("image/*", move |name, bytes| {
+                crate::files::pick(state, "image/*", move |name, bytes| {
                     library::import_file::<Substrates>(state, name, bytes, select_custom);
                 });
             },

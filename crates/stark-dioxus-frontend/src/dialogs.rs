@@ -12,7 +12,7 @@ use crate::panels::brush::PresetSaveModal;
 use crate::panels::new_document::NewDocumentModal;
 use crate::settings::SettingsModal;
 use crate::state::AppState;
-use crate::{collab, drags, files, timings};
+use crate::{collab, drags, files, recovery, timings};
 
 /// Every dialog the root can mount.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,6 +36,12 @@ pub enum DialogId {
     /// The name for a new preset (`panels::brush::PresetSaveModal`), usually opened
     /// over the brush editor.
     PresetSave,
+    /// What becomes of an unsaved painting about to be replaced (`files::LeavingModal`),
+    /// raised over whatever is replacing it.
+    Leaving,
+    /// Unsaved paintings a closed tab left behind (`recovery::RecoveryModal`), raised by
+    /// the start.
+    Recovery,
 }
 
 /// Open `id` over whatever is open. A dialog already open keeps its place.
@@ -124,6 +130,8 @@ fn Dialog(id: DialogId) -> Element {
         DialogId::DragPresets => rsx! { drags::DragPresetModal { on_close } },
         DialogId::BrushEditor => rsx! { BrushEditorModal { on_close } },
         DialogId::PresetSave => rsx! { PresetSaveModal { on_close } },
+        DialogId::Leaving => rsx! { files::LeavingModal { on_close } },
+        DialogId::Recovery => rsx! { recovery::RecoveryModal { on_close } },
     }
 }
 

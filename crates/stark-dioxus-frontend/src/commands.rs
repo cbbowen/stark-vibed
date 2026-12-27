@@ -215,7 +215,8 @@ pub fn run(command: Command, state: AppState) {
         Command::BrushLarger => step_radius(state, SIZE_STEP),
         Command::NewDocument => dialogs::open(state, DialogId::NewDocument),
         Command::OpenDocument => crate::files::open_document(state),
-        Command::SaveDocument => crate::files::save_document(state),
+        // Whether it landed is said on screen, and nothing here waits on it.
+        Command::SaveDocument => _ = crate::files::save_document(state),
         Command::ImportImage => crate::images::import_image(state),
         Command::ExportImage => dialogs::open(state, DialogId::Export),
         Command::Share => {

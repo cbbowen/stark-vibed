@@ -45,6 +45,9 @@ png = { workspace = true }
 # at the call site.
 strum = { workspace = true }
 
+# The answer to a dialog the task that opened it is waiting on (`files::consent`).
+futures-channel = { workspace = true }
+
 # Web platform glue (the crate targets wasm32 via `dx serve --platform web`).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

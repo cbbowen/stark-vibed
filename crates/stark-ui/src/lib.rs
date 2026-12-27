@@ -98,6 +98,8 @@
 //!   for what it has loaded, and the one door that replaces the document.
 //! - [`selection`] — what a shape gesture is about to do (§6.8, §18.0.4): which tool
 //!   draws the region, and what the region it encloses lands on.
+//! - [`recovery`] — the unsaved painting a client keeps in case it goes away (§11): what
+//!   is kept, for how long, and how often.
 //! - [`slots`] — the ten brushes under the hand (§18.1.8): what a digit holds, what a
 //!   hold's release keeps and hands back, and when two presses are a pick.
 //! - [`presets`] — the brush preset library (§6.2, §18.1.8): named `BrushConfig`
@@ -151,6 +153,7 @@ pub mod panels;
 pub mod pick;
 pub mod prefs;
 pub mod presets;
+pub mod recovery;
 pub mod reorder;
 pub mod route;
 pub mod selection;

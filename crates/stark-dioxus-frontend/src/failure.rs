@@ -105,8 +105,9 @@ pub fn GpuFailureModal() -> Element {
                 button {
                     class: "btn btn-primary",
                     onclick: move |_| {
-                        crate::files::save_document(state);
-                        saved.set(true);
+                        if crate::files::save_document(state) {
+                            saved.set(true);
+                        }
                     },
                     {icon(stark_ui::icons::SAVE)}
                     if saved() { "Save again" } else { "Save the painting" }

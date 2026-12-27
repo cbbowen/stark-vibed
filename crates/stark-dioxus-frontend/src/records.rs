@@ -50,6 +50,7 @@ mod tests {
             <stark_ui::slots::StoredSlot as Entry>::STORE,
             <stark_ui::gradients::GradientEntry as Entry>::STORE,
             <stark_ui::assets::Row<stark_ui::assets::Substrates> as Entry>::STORE,
+            <stark_ui::recovery::Kept as Entry>::STORE,
         ];
         let distinct: HashSet<Store> = claimed.iter().copied().collect();
         assert_eq!(
@@ -73,11 +74,12 @@ mod tests {
         // own. That used to be checked here. It is now **structural**: one type
         // carries both impls for an asset library, so its bytes cannot name a store
         // its rows do not (`stark_ui::assets::Row`). What is left to check is
-        // that the two libraries are still the only blob-bearing records, since a
-        // third would be a claim this list does not make.
+        // that the two libraries and the recovery copy are still the only blob-bearing
+        // records, since a fourth would be a claim this list does not make.
         let blobs = [
             <stark_ui::assets::Row<stark_ui::assets::Shapes> as Blob>::STORE,
             <stark_ui::assets::Row<stark_ui::assets::Substrates> as Blob>::STORE,
+            <stark_ui::recovery::Kept as Blob>::STORE,
         ];
         assert!(
             blobs.iter().all(|s| distinct.contains(s)),
@@ -287,6 +289,14 @@ mod tests {
         // `Default` to give the field, because a ramp of fewer than two stops is not
         // one (§22.2), and inventing a two-stop one is the model's call.
         each(&gradient_entry(), &["name", "gradient"], covered);
+
+        // A kept painting. Its run is what its bytes are under and what a start asks the
+        // browser about, so a default would name no painting at all.
+        each(
+            &sample::<stark_ui::recovery::Kept>(json!({"run": id, "at": 5.0})),
+            &["run"],
+            covered,
+        );
 
         let elsewhere: HashSet<Store> = ELSEWHERE.iter().copied().collect();
         assert_eq!(

@@ -15,6 +15,11 @@ mod stub;
 #[cfg(not(target_arch = "wasm32"))]
 pub use stub::*;
 
+/// A file handed to the app: its name and its bytes, or the browser's reason for not
+/// reading it. An error rather than a log line, so that whoever asked for the file can say
+/// so on screen, which this module has no way to.
+pub type PickedFile = Result<(String, Vec<u8>), String>;
+
 /// The fields of a pointer event `input::tail_says` reads to tell which end of a
 /// stylus faces the glass (§18.1.8).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
