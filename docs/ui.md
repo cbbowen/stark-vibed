@@ -85,7 +85,8 @@ surrounds it.
   off `ObservableState`: what the engine cannot represent never has to
   round-trip through it. `input::Nav` owns every
   binding that moves the view — the two-finger gesture (§18.1.7), middle-drag and
-  space-drag pan, wheel zoom — and every surface over the canvas makes its own
+  space-drag pan, wheel zoom, or a scroll that pans where the user has asked for it
+  (`Prefs::scroll_pans`) — and every surface over the canvas makes its own
   (the canvas, the transform mode's catcher). Its three entry points are a
   lifecycle, `begin` / `advance` / `release`, and each answers the same question:
   *was this event mine?* So a surface routes its pointers by asking three times

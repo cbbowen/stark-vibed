@@ -210,6 +210,13 @@ pub struct Prefs {
     /// the interface's, rather than at one pixel per interface unit. The web frontend's: a
     /// native window has no coarser unit to fall back to.
     pub full_resolution: bool,
+    /// Whether scrolling over the canvas moves it, leaving the zoom to a pinch and to a
+    /// scroll with Ctrl held; otherwise every scroll zooms (`nav::scroll`, `nav::wheel`).
+    ///
+    /// Asked rather than guessed: a browser reports a trackpad's scroll and a mouse
+    /// wheel's in the same units, and a wheel that sometimes zoomed would be worse than
+    /// either. The web frontend's.
+    pub scroll_pans: bool,
     /// Whether a stroke's commit keeps the pixels its preview already drew, rather
     /// than drawing the stroke again when the pen lifts (§6.2).
     pub fast_commit: bool,
@@ -241,6 +248,7 @@ impl Prefs {
             tips,
             hdr,
             full_resolution,
+            scroll_pans,
             show_peer_selections: _,
             history_budget: _,
             fast_commit: _,
@@ -252,6 +260,7 @@ impl Prefs {
             tips,
             hdr,
             full_resolution,
+            scroll_pans,
             show_peer_selections: o.show_peer_selections,
             history_budget: o.history_budget,
             fast_commit: o.fast_commit,
@@ -272,6 +281,7 @@ impl Prefs {
             tips: _,
             hdr: _,
             full_resolution: _,
+            scroll_pans: _,
         } = *self;
         let mut out = Vec::new();
         if was.is_none_or(|w| w.show_peer_selections != show_peer_selections) {
@@ -327,6 +337,8 @@ impl Default for Prefs {
             // goes looking for a switch to fix that. The cost is held by a cap, and the
             // switch is there for a machine the cap is too generous to.
             full_resolution: true,
+            // Off: a wheel that zooms is what a mouse is expected to do, and what it did.
+            scroll_pans: false,
             hdr: Hdr::default(),
         }
     }
