@@ -13,6 +13,7 @@ use super::commit::Drag;
 use super::{Authoring, Engine, ROOT_LAYER};
 use crate::Result;
 use crate::colorspace::ColorSpace;
+use crate::device::context::GpuContext;
 use crate::document::Substrate;
 use crate::fold::{LinearTimeline, Timeline};
 use crate::gpu::environment::EnvironmentId;
@@ -44,9 +45,8 @@ pub(super) struct ValidatedFile<'a> {
 impl<'a> ValidatedFile<'a> {
     /// Settle the space, or refuse with [`DocError::UnsupportedColorSpace`] — leaving
     /// whatever is open alone, since nothing has been touched yet.
-    pub(super) fn new(file: &'a DocumentFile) -> Result<Self> {
-        let id = file.canvas.color_space;
-        let space = crate::colorspace::make(id).ok_or(DocError::UnsupportedColorSpace(id))?;
+    pub(super) fn new(gpu: &GpuContext, file: &'a DocumentFile) -> Result<Self> {
+        let space = gpu.space(file.canvas.color_space)?;
         Ok(Self { file, space })
     }
 }
@@ -187,7 +187,7 @@ impl Engine {
     /// Refuses before touching anything, as [`load_document`](Self::load_document)
     /// promises.
     fn replay_file(&mut self, file: &DocumentFile, mut each: impl FnMut(&mut Self)) -> Result<()> {
-        let file = ValidatedFile::new(file)?;
+        let file = ValidatedFile::new(self.gpu(), file)?;
         self.require_content(&file)?;
         self.adopt(&file);
         // Replay only the *effective* sequence: a file saved from a shared
@@ -357,19 +357,18 @@ impl Engine {
     /// registered substrate and environment bytes belong to the app rather than to
     /// the document.
     ///
-    /// Fails with [`DocError::UnsupportedColorSpace`] if this build does not carry
-    /// `color_space`, **before** anything is reset — so a refusal leaves the open
+    /// Fails with [`DocError::UnsupportedColorSpace`] if this build or this device does
+    /// not carry `color_space`, **before** anything is reset — so a refusal leaves the open
     /// document alone, the same bargain [`Self::load_document`] makes. A frontend
     /// whose picker comes from
-    /// [`all_available`](crate::all_available)
+    /// [`color_spaces`](Self::color_spaces)
     /// never sees it.
     pub fn new_document(
         &mut self,
         color_space: ColorSpaceId,
         substrate: SubstrateId,
     ) -> crate::error::Result<()> {
-        let cs = crate::colorspace::make(color_space)
-            .ok_or(DocError::UnsupportedColorSpace(color_space))?;
+        let cs = self.gpu().space(color_space)?;
         self.initial = Substrate::new(substrate);
         self.reset_document(&[]);
         self.ensure_color_space(cs);

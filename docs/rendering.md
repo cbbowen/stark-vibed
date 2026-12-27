@@ -994,8 +994,11 @@ One cost the channel does carry, stated rather than hidden:
   extent snapshot's color and aux, which ride in the tail of that dispatch (§6.2),
   and the reservoir's color and aux — which is exactly WebGPU's guaranteed
   `maxStorageTexturesPerShaderStage`. The residual's two put it at six, so
-  `minimum_required_limits` now asks for six. See `device/context.rs` for what that costs
-  and for the packing that would get back to four if a device ever reports it.
+  `minimum_required_limits` asks for six. An adapter that offers only the four still
+  starts: `GpuContext::limits_for` asks it for what it has, and `GpuContext::carries`
+  answers no for a pigment space there, so Mixbox is not offered for a new document and a
+  file or a session that uses it is refused by name. See `device/context.rs` for the
+  packing that would get the residual itself back under four.
 
 The `bake`'s workgroup scan pays nothing worth quoting: one more `vec4` array a
 column takes it from 9 floats a cell to 13, which is 6.5 KB of the 16 KB downlevel
@@ -1042,7 +1045,7 @@ Three consequences worth stating, because each is a place the obvious move is wr
   subject. The id stays nameable and serializable; `ColorSpaceId::make` returns `None`
   instead, and `DocumentFile::from_bytes` turns that into
   `EngineError::UnsupportedColorSpace` at the one boundary an untrusted space id
-  crosses. A frontend builds its picker from `ColorSpaceId::all_available`.
+  crosses. A frontend builds its picker from `Engine::color_spaces`.
 - **Falling back to Oklab would be worse than failing.** The two spaces read the same
   tile bytes as different colors, so opening a pigment document through a
   colorimetric one renders every pixel wrong while looking like it worked.

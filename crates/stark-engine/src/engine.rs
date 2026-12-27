@@ -317,6 +317,14 @@ impl Engine {
         self.timeline.scrub_labels()
     }
 
+    /// The spaces a document can be opened in here, in a stable order: what a "new
+    /// document" picker is built from. The build's own list
+    /// ([`all_available`](crate::all_available)) less what this device cannot paint in
+    /// ([`GpuContext::carries`]).
+    pub fn color_spaces(&self) -> impl Iterator<Item = ColorSpaceId> {
+        crate::all_available().filter(|id| self.gpu().carries(*id))
+    }
+
     /// The GPU context this engine renders with (for substrate/readback setup).
     pub fn gpu(&self) -> &GpuContext {
         self.shared.gpu()

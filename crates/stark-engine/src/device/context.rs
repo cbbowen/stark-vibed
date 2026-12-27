@@ -6,7 +6,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use crate::colorspace::ColorSpace;
 use crate::error::{DeviceFailure, FailureKind, Result};
+use stark_model::{ColorSpaceId, DocError};
 
 /// What this device has suffered, shared by every clone of a [`GpuContext`].
 ///
@@ -112,6 +114,10 @@ impl GpuHealth {
 /// same PNG differently on two machines and the id would stop naming one thing.
 pub(crate) const MAX_TEXTURE_DIM_2D: u32 = 8192;
 
+/// The storage textures one stage of the stamp loop writes for a space with a residual
+/// (§6.7): the four every space writes, and the residual's two.
+const RESID_STORAGE_TEXTURES: u32 = 6;
+
 // The canonical-form caps that become **textures** have to fit inside what the device
 // was asked for, and both are frozen one-way ratchets (§19) that a future raise could
 // walk into this ceiling.
@@ -202,12 +208,11 @@ impl GpuContext {
         // asks for above the guaranteed floor for a *feature* rather than for canvas
         // size.
         //
-        // It is asked of every device, including one that will only ever open Oklab
-        // documents, because limits are settled when the device is created and the
-        // color space is a property of a document opened long after. Every adapter
-        // Stark targets — D3D12, Vulkan, Metal, and WebGPU in Chrome — reports at
-        // least eight; a conformant device reporting exactly four fails to start rather
-        // than failing to open a Mixbox file.
+        // It is asked before any document is open, because limits are settled when the
+        // device is created and the color space is a property of a document opened long
+        // after. Most adapters report at least eight. One that reports four still starts,
+        // through [`limits_for`](Self::limits_for), and opens everything but Mixbox
+        // ([`carries`](Self::carries)).
         //
         // Gated on `mixbox`, which is the way back under four: the residual belongs to a
         // pigment space, so a build without one declares no residual textures anywhere
@@ -217,14 +222,60 @@ impl GpuContext {
         // residual fits beside the height it belongs to, and that is the whole excess.
         #[cfg(feature = "mixbox")]
         {
-            required_limits.max_storage_textures_per_shader_stage =
-                required_limits.max_storage_textures_per_shader_stage.max(6);
+            required_limits.max_storage_textures_per_shader_stage = required_limits
+                .max_storage_textures_per_shader_stage
+                .max(RESID_STORAGE_TEXTURES);
         }
         required_limits
     }
 
+    /// [`minimum_required_limits`](Self::minimum_required_limits), less what an adapter
+    /// offering `offered` lacks and Stark can start without: the storage textures a
+    /// residual takes. What a frontend that picks its own adapter asks for.
+    ///
+    /// Only that one is let go. A device short of any other limit is refused when it is
+    /// asked for, which is right: nothing would draw on it.
+    pub fn limits_for(offered: &wgpu::Limits) -> wgpu::Limits {
+        let full = Self::minimum_required_limits();
+        let floor = wgpu::Limits::downlevel_defaults().max_storage_textures_per_shader_stage;
+        wgpu::Limits {
+            max_storage_textures_per_shader_stage: full
+                .max_storage_textures_per_shader_stage
+                .min(offered.max_storage_textures_per_shader_stage)
+                .max(floor),
+            ..full
+        }
+    }
+
+    /// Whether a document in `id`'s space can be painted on this device: the build has the
+    /// space, and the device has the storage textures its residual takes (§6.7).
+    pub fn carries(&self, id: ColorSpaceId) -> bool {
+        self.space(id).is_ok()
+    }
+
+    /// The space `id` names, or [`DocError::UnsupportedColorSpace`] where
+    /// [`carries`](Self::carries) says no. The only door from a document's id to a space,
+    /// so nothing can open one whose passes this device would refuse.
+    pub(crate) fn space(
+        &self,
+        id: ColorSpaceId,
+    ) -> std::result::Result<Arc<dyn ColorSpace>, DocError> {
+        let offered = self.device.limits().max_storage_textures_per_shader_stage;
+        crate::colorspace::make(id)
+            .filter(|space| !space.has_resid() || offered >= RESID_STORAGE_TEXTURES)
+            .ok_or(DocError::UnsupportedColorSpace(id))
+    }
+
     /// Create an offscreen context with no substrate, for headless rendering.
     pub async fn headless() -> Result<Self> {
+        Self::headless_offered(|limits| limits).await
+    }
+
+    /// [`headless`](Self::headless), on an adapter taken to offer what `offered` makes of
+    /// its own limits — how a test runs on a lesser device than the one it has.
+    pub(crate) async fn headless_offered(
+        offered: impl FnOnce(wgpu::Limits) -> wgpu::Limits,
+    ) -> Result<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -236,7 +287,7 @@ impl GpuContext {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("stark headless device"),
                 required_features: wgpu::Features::empty(),
-                required_limits: Self::minimum_required_limits(),
+                required_limits: Self::limits_for(&offered(adapter.limits())),
                 experimental_features: wgpu::ExperimentalFeatures::default(),
                 memory_hints: wgpu::MemoryHints::Performance,
                 trace: wgpu::Trace::Off,
@@ -417,5 +468,69 @@ mod tests {
                 held.detail,
             );
         }
+    }
+
+    /// **A device with only the guaranteed storage textures still paints.**
+    ///
+    /// The constructor compiles every pipeline there is (`gpu::pipeline_coverage`), so an
+    /// engine that comes up healthy is every pass this device will be asked for. The space
+    /// it cannot take is refused at the door, not found out about by a failed pipeline.
+    #[test]
+    fn a_device_at_the_storage_texture_floor_opens_everything_but_a_residual() {
+        let floor = wgpu::Limits::downlevel_defaults().max_storage_textures_per_shader_stage;
+        let lesser = pollster::block_on(GpuContext::headless_offered(|limits| wgpu::Limits {
+            max_storage_textures_per_shader_stage: floor,
+            ..limits
+        }));
+        let Some(gpu) = crate::testing::or_skip(lesser, "GPU tests") else {
+            return;
+        };
+        assert_eq!(
+            gpu.device.limits().max_storage_textures_per_shader_stage,
+            floor
+        );
+        let open = |id| {
+            crate::Engine::new_with_color_space(
+                gpu.clone(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                crate::view::Extent2::new(64, 64),
+                id,
+            )
+        };
+        let mut engine = open(ColorSpaceId::Oklab).expect("Oklab has no residual");
+        assert_eq!(gpu.health().failure(), None);
+        assert_eq!(
+            engine.color_spaces().collect::<Vec<_>>(),
+            [ColorSpaceId::Oklab]
+        );
+        assert!(!gpu.carries(ColorSpaceId::Mixbox));
+        assert!(open(ColorSpaceId::Mixbox).is_err());
+        assert!(
+            engine
+                .new_document(ColorSpaceId::Mixbox, stark_model::SubstrateId::Flat)
+                .is_err()
+        );
+        assert_eq!(gpu.health().failure(), None);
+    }
+
+    /// The one limit let go is let go no further than the floor, and no other moves.
+    #[test]
+    fn only_the_storage_textures_give_way() {
+        let full = GpuContext::minimum_required_limits();
+        let with = |n| {
+            GpuContext::limits_for(&wgpu::Limits {
+                max_storage_textures_per_shader_stage: n,
+                ..wgpu::Limits::default()
+            })
+        };
+        assert_eq!(with(8), full);
+        assert_eq!(with(0), with(4));
+        assert_eq!(
+            wgpu::Limits {
+                max_storage_textures_per_shader_stage: full.max_storage_textures_per_shader_stage,
+                ..with(4)
+            },
+            full
+        );
     }
 }

@@ -50,14 +50,22 @@ pub fn NewDocumentModal(on_close: EventHandler<()>) -> Element {
     // rebuild the GPU state twice.
     let mut pending = use_signal(|| false);
 
-    // Every space this build can open, and only those. `ColorSpaceId::Mixbox` is a
+    // Every space this build and this device can open, and only those. `ColorSpaceId::Mixbox` is a
     // variant in every build — the save format's enum indices cannot depend on a
     // feature (§8) — so what a build without `mixbox` lacks is the space behind it,
     // which the engine answers for.
-    let spaces = stark_engine::all_available().map(|id| {
-        let (title, desc) = describe(id);
-        (id, title, desc)
-    });
+    // Peeked, for the reason above: neither the build nor the device changes under a dialog.
+    let spaces: Vec<_> = state
+        .renderer
+        .peek()
+        .as_ref()
+        .into_iter()
+        .flat_map(|r| r.desk.engine().color_spaces().collect::<Vec<_>>())
+        .map(|id| {
+            let (title, desc) = describe(id);
+            (id, title, desc)
+        })
+        .collect();
 
     // Every surface on offer, as a row: the bundled ones and then the library's,
     // which is the order the Lighting panel's gallery uses too — so a substrate the

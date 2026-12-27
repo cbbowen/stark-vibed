@@ -546,7 +546,7 @@ pub enum StartupFailure {
     /// from here, and the common case by a wide margin.
     Adapter,
     /// An adapter answered but would not give a device at the limits the engine
-    /// needs ([`GpuContext::minimum_required_limits`]).
+    /// needs ([`GpuContext::limits_for`]).
     Device(String),
 }
 
@@ -588,7 +588,7 @@ pub async fn init(canvas: Canvas) -> Result<Renderer, StartupFailure> {
             label: Some("stark web device"),
             required_features: wgpu::Features::empty(),
             required_limits: wgpu::Limits::default()
-                .or_better_values_from(&GpuContext::minimum_required_limits()),
+                .or_better_values_from(&GpuContext::limits_for(&adapter.limits())),
             experimental_features: wgpu::ExperimentalFeatures::default(),
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
