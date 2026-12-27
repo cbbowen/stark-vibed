@@ -135,7 +135,7 @@ pub fn leave_settled(state: AppState) {
 }
 
 /// Commit the composing mode and leave — every mode bar's "Done" under one
-/// name, so a chord can carry it (`Command::FinishMode`, MODAL_DESIGN.md).
+/// name, so a chord can carry it (`Command::FinishMode`, §11).
 /// Each arm is the same function its bar's own chip calls, deliberately: the
 /// key and the chip must be one act, not two spellings that could drift.
 ///
@@ -152,7 +152,7 @@ pub fn finish(state: AppState) {
     }
 }
 
-/// [`leave`], as Esc means it (`Command::CancelMode`, MODAL_DESIGN.md): put
+/// [`leave`], as Esc means it (`Command::CancelMode`, §11): put
 /// the composing mode down, committing nothing — except that a trace pops back
 /// to the gradient bar it parked rather than dropping it too. The distinction
 /// is the trace's own: it was armed *from* that bar to fetch a ramp for it

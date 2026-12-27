@@ -234,11 +234,7 @@ embedded by value in the op the way a stroke embeds its brush color.
 
 ### 18.1 Tier 1 — the workflow multipliers that define the competitors
 
-#### 18.1.1 Layer masks and alpha lock — groups and clipping built
-
-The non-destructive workflow, and we are closer than it looks: `Selection` is
-*already* a sparse `R8Unorm` tile map with aprons and a soft-set algebra — which
-is exactly a layer mask. Alpha lock is a per-layer flag read by the compositor.
+#### 18.1.1 The non-destructive workflow — groups, clipping and merge built
 
 **Groups and clipping shipped as one feature** (§14), reusing the per-layer
 isolation blend modes already had, recursed. **Duplicate** shipped with them
@@ -248,9 +244,12 @@ memory at all until one of the two is painted on. **Row thumbnails** shipped aft
 them (§14.6) and were nearly free for a related reason: the engine could already
 render one layer alone — the eyedropper's isolate, which had simply never been asked
 for as a *picture* — and the copy-on-write tile map supplies the cache key, since a
-map that has not been replaced is the same map. **Still missing: layer masks proper,
-alpha lock, and merge/flatten.** Merge is load-bearing twice: it is a workflow staple
-*and* it is how an append-only action log stops growing forever.
+map that has not been replaced is the same map. **Merging a layer down** shipped as
+well (§14.11).
+
+**Layer masks and alpha lock are not planned.** Clipping a layer to the one below it
+(§14) does the work of both: the lower layer's paint bounds what the upper one shows,
+without touching either.
 
 #### 18.1.2 Mirror and rotate the canvas view — built
 
@@ -1245,13 +1244,10 @@ Naming these is part of not becoming Photoshop.
 
 ### 18.4 Sequencing
 
-1. **Now** — layer masks / alpha lock / merge (§18.1.1);
-   frame snapping, guides and review mode (§15.7–§15.8); the transform clipboard
-   (§16.7).
-2. **Then, in parallel** — brush parameter mapping and the brush library
-   (§18.1.4; deepens what is already the strongest asset); symmetry and
-   perspective guides (§18.1.3; highest value per line of code on this list, and
-   shape assist has now paid for the seam they attach at).
+1. **Now** — frame snapping, composition guides and review mode (§15.7–§15.8); the
+   transform clipboard (§16.7).
+2. **Then** — symmetry (§18.1.3; highest value per line of code on this list, and
+   shape assist and the perspective guides have paid for the seam it attaches at).
 3. **The bet** — post-hoc stroke editing and branching history (§18.2.1–2).
    Structurally impossible for Adobe to match, and already 80% paid for.
 

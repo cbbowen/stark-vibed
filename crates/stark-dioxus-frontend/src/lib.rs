@@ -294,7 +294,7 @@ fn app() -> Element {
             // on exists. Stacked in one column so a frame and a selection in force at
             // the same time sit above one another instead of on top of each other.
             //
-            // Two registers share the column (MODAL_DESIGN.md): standing-state
+            // Two registers share the column (§11): standing-state
             // bars describe a fact and dissolve with it, while a composing
             // mode's bar (`mode-bar`) fronts a catcher that has taken the
             // pointer, wears the armed accent, and stands the others down —

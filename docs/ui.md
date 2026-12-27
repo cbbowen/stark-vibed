@@ -588,7 +588,8 @@ surrounds it.
   names one build's hashed wasm, so it is fetched **network-first** and only
   falls back to cache; everything else same-origin is content-addressed and so
   can never be stale, and is served **cache-first** while a background fetch
-  refreshes it. Cross-origin, non-`GET` and range requests are passed straight
+  refreshes it. Each build has a cache of its own, opened when the shell's bytes
+  change, and only the current one and the one before it are kept. Cross-origin, non-`GET` and range requests are passed straight
   through, so the collaboration transport (§12.4) and any partial fetch are
   untouched.
   - This matters more here than for a typical app because the heavy assets are

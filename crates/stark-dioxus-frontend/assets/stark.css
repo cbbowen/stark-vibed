@@ -4052,7 +4052,7 @@ button.layer-remove:hover {
      page out from under one. */
   touch-action: none;
   /* The first hover says the pointer composes, it does not paint — the
-     gradient catcher's crosshair, in this mode's own verb (MODAL_DESIGN.md).
+     gradient catcher's crosshair, in this mode's own verb (§11).
      `move` is the widget's commonest reading (inside translates); the widget
      refines what its rim and corners mean. */
   cursor: move;
@@ -4478,7 +4478,7 @@ button.layer-remove:hover {
   transition: opacity 140ms ease-out, transform 180ms ease, filter 180ms ease;
 }
 
-/* A composing mode's bar wears a register of its own (MODAL_DESIGN.md): the
+/* A composing mode's bar wears a register of its own (§11): the
    live edge ringing the surface and the pale ink tinting the label — the same
    armed voice `.gradient-trace.active` speaks, admissible because a mode is a
    gesture in progress, not a state left standing beside the work. A status bar

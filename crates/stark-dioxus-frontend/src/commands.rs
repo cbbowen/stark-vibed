@@ -369,7 +369,7 @@ pub fn arm_shape_tool(state: AppState) {
     }
 }
 
-/// Esc's ladder (MODAL_DESIGN.md), one rung per press: the open dialog, else
+/// Esc's ladder (§11), one rung per press: the open dialog, else
 /// the composing mode, else the frame or filter layer selected for composing,
 /// else Timeline. Ordered outermost-in — a dialog stands over a mode, a mode
 /// over the bar that raised it, the bars over the timeline's — so each press

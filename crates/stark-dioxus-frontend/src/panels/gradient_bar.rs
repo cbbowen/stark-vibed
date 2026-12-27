@@ -294,7 +294,7 @@ fn ramp_in_hand(state: AppState, ui: &GradientUi) -> Option<Gradient> {
 ///
 /// `parked` while a trace has the gesture set aside (`suspend`): the bar stays on
 /// screen **recessed** rather than vanishing — the one genuine park-and-resume in the
-/// app, drawn as what it is: the place the trace hands back to (MODAL_DESIGN.md).
+/// app, drawn as what it is: the place the trace hands back to (§11).
 /// Recessed chrome is inert (`pointer-events: none`), so its controls promise nothing
 /// the parked gesture cannot honour.
 #[component]
@@ -364,7 +364,7 @@ pub fn GradientBar(ui: GradientUi, parked: bool) -> Element {
             }
             span { class: "bar-sep" }
             // The way out that keeps nothing, worn whole off the registry with
-            // its Esc advertisement (MODAL_DESIGN.md).
+            // its Esc advertisement (§11).
             CommandButton { command: Command::CancelMode }
             ActChip {
                 command: Command::FinishMode,
