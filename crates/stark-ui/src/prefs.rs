@@ -206,6 +206,10 @@ pub struct Prefs {
     /// up, in bytes (§5) — the one preference that is about the *machine* rather
     /// than about how Stark behaves, which is why it is the one with a slider.
     pub history_budget: u64,
+    /// Whether the canvas is drawn at the display's own resolution where that is finer than
+    /// the interface's, rather than at one pixel per interface unit. The web frontend's: a
+    /// native window has no coarser unit to fall back to.
+    pub full_resolution: bool,
     /// Whether a stroke's commit keeps the pixels its preview already drew, rather
     /// than drawing the stroke again when the pen lifts (§6.2).
     pub fast_commit: bool,
@@ -236,6 +240,7 @@ impl Prefs {
             chrome_hiding,
             tips,
             hdr,
+            full_resolution,
             show_peer_selections: _,
             history_budget: _,
             fast_commit: _,
@@ -246,6 +251,7 @@ impl Prefs {
             chrome_hiding,
             tips,
             hdr,
+            full_resolution,
             show_peer_selections: o.show_peer_selections,
             history_budget: o.history_budget,
             fast_commit: o.fast_commit,
@@ -265,6 +271,7 @@ impl Prefs {
             chrome_hiding: _,
             tips: _,
             hdr: _,
+            full_resolution: _,
         } = *self;
         let mut out = Vec::new();
         if was.is_none_or(|w| w.show_peer_selections != show_peer_selections) {
@@ -316,6 +323,10 @@ impl Default for Prefs {
             // pair where a disagreement would be near-invisible — both settings
             // paint the same stroke.
             fast_commit: stark_engine::DEFAULT_FAST_COMMIT,
+            // On: a soft picture on a sharp screen reads as the app being blurry, and nobody
+            // goes looking for a switch to fix that. The cost is held by a cap, and the
+            // switch is there for a machine the cap is too generous to.
+            full_resolution: true,
             hdr: Hdr::default(),
         }
     }

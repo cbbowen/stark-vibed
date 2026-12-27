@@ -40,6 +40,42 @@ pub const CANVAS_ID: &str = "stark-canvas";
 /// exactly what the skipped folds would have (`Engine::flush_live`).
 const MAX_FRAMES_IN_FLIGHT: u32 = 2;
 
+/// The most buffer px per CSS px, per axis. A phone reports three and more, where the step
+/// from two is past what an eye resolves at arm's length and costs over twice the work.
+const MAX_DENSITY: f32 = 2.0;
+
+/// The most px a buffer is given **for sharpness**: a 4K screen's worth. The compositing
+/// attachments follow the buffer (§6.4), so this is memory as much as time. A canvas that
+/// passes it at one px per CSS px is drawn at that, which it always was.
+const MAX_SHARP_PIXELS: f32 = 3840.0 * 2160.0;
+
+/// The drawing buffer for an element laid out at `css` px, on a display of `ratio` device
+/// px each.
+///
+/// The display's own resolution, within the two caps above; `full` off takes one px per
+/// CSS px instead. Never finer than the display, so a page zoomed out draws less. Both
+/// axes take one density, and no edge passes `max_edge`, the largest texture the device
+/// makes.
+fn buffer_size(css: (f32, f32), ratio: f32, full: bool, max_edge: u32) -> (u32, u32) {
+    let (width, height) = (css.0.max(1.0), css.1.max(1.0));
+    let densest = if full {
+        (MAX_SHARP_PIXELS / (width * height))
+            .sqrt()
+            .clamp(1.0, MAX_DENSITY)
+    } else {
+        1.0
+    };
+    let density = ratio.min(densest).min(max_edge as f32 / width.max(height));
+    let edge = |css: f32| ((css * density).round() as u32).clamp(1, max_edge);
+    (edge(width), edge(height))
+}
+
+/// The engine's viewport for an element laid out at `css` px: whole CSS px, which is what a
+/// pointer over it is reported in.
+fn viewport_of(css: (f32, f32)) -> Extent2 {
+    Extent2::new((css.0 as u32).max(1), (css.1 as u32).max(1))
+}
+
 /// Owns the canvas surface and the painting engine.
 pub struct Renderer {
     canvas: Canvas,
@@ -54,7 +90,11 @@ pub struct Renderer {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     surface: wgpu::Surface<'static>,
+    /// The drawing buffer, in its own px: finer than the engine's viewport by
+    /// [`density`](Self::density).
     config: wgpu::SurfaceConfiguration,
+    /// Whether to draw at the display's own density (`Prefs::full_resolution`).
+    full_resolution: bool,
     /// The engine and the shipped assets it has loaded by name — `&mut` only inside
     /// the `state` doors, like the rest of the renderer.
     pub desk: Desk,
@@ -141,7 +181,8 @@ impl Renderer {
 
     /// The surface's current size in CSS pixels.
     pub fn size(&self) -> (u32, u32) {
-        (self.config.width, self.config.height)
+        let viewport = self.desk.engine().view().viewport;
+        (viewport.width, viewport.height)
     }
 
     /// Render a frame and return a future for its readback (§15.6).
@@ -283,20 +324,48 @@ impl Renderer {
         true
     }
 
-    /// Match the surface + engine viewport to a new canvas size (CSS pixels).
-    pub fn resize(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 || (width == self.config.width && height == self.config.height)
-        {
-            return;
+    /// Match the drawing buffer and the engine's viewport to an element laid out at
+    /// `width` × `height` CSS px; `true` if either moved.
+    ///
+    /// The two are not the same size. The viewport is in CSS px, the units the pointer and
+    /// every overlay are in; the buffer is in the display's ([`buffer_size`]), and
+    /// [`paint`](Self::paint) is where the one is drawn at the other.
+    pub fn resize(&mut self, width: f32, height: f32) -> bool {
+        // An element taken out of the layout, which is not a size to draw at.
+        if width < 1.0 || height < 1.0 {
+            return false;
         }
-        self.canvas.set_buffer_size(width, height);
-        self.config.width = width;
-        self.config.height = height;
-        self.surface
-            .configure(&self.desk.engine().gpu().device, &self.config);
-        self.desk
-            .engine_mut()
-            .process(ViewCommand::Resize(Extent2::new(width, height)));
+        let device = &self.desk.engine().gpu().device;
+        let buffer = buffer_size(
+            (width, height),
+            crate::platform::device_pixel_ratio(),
+            self.full_resolution,
+            device.limits().max_texture_dimension_2d,
+        );
+        let viewport = viewport_of((width, height));
+        let resized = buffer != (self.config.width, self.config.height);
+        let reframed = viewport != self.desk.engine().view().viewport;
+        if resized {
+            self.canvas.set_buffer_size(buffer.0, buffer.1);
+            (self.config.width, self.config.height) = buffer;
+            self.surface.configure(device, &self.config);
+        }
+        if reframed {
+            self.desk
+                .engine_mut()
+                .process(ViewCommand::Resize(viewport));
+        }
+        resized || reframed
+    }
+
+    /// Buffer px per CSS px, as the canvas is being drawn.
+    pub fn density(&self) -> f32 {
+        self.config.width as f32 / self.desk.engine().view().viewport.width.max(1) as f32
+    }
+
+    /// Take the preference; [`sync_to_canvas`](Self::sync_to_canvas) is what acts on it.
+    pub fn set_full_resolution(&mut self, full: bool) {
+        self.full_resolution = full;
     }
 
     /// Re-measure the canvas element and match the surface to it. A no-op when it
@@ -368,7 +437,8 @@ impl Renderer {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.desk.engine_mut().render(&view);
+        let buffer = Extent2::new(self.config.width, self.config.height);
+        self.desk.engine_mut().render_at(&view, buffer);
         // Count this frame against the in-flight budget until the GPU finishes
         // it. Registered after the render's submit, so the callback fires once
         // everything this paint queued has executed. The WebGPU spec resolves
@@ -557,7 +627,14 @@ impl Renderer {
     /// [`attach_overview`](Self::attach_overview) can; the caller decides what a
     /// missing preview looks like.
     pub fn shared(&self, canvas: Canvas) -> Result<Renderer, wgpu::CreateSurfaceError> {
-        let (width, height) = canvas.laid_out_size();
+        let device = &self.desk.engine().gpu().device;
+        let laid_out = canvas.laid_out_size();
+        let (width, height) = buffer_size(
+            laid_out,
+            crate::platform::device_pixel_ratio(),
+            self.full_resolution,
+            device.limits().max_texture_dimension_2d,
+        );
         canvas.set_buffer_size(width, height);
         let surface: wgpu::Surface<'static> =
             self.instance.create_surface(canvas.surface_target())?;
@@ -569,14 +646,15 @@ impl Renderer {
             self.config.color_space,
             (width, height),
         );
-        surface.configure(&self.desk.engine().gpu().device, &config);
-        let desk = self.desk.sharing(Extent2::new(width, height));
+        surface.configure(device, &config);
+        let desk = self.desk.sharing(viewport_of(laid_out));
         Ok(Renderer {
             canvas,
             instance: self.instance.clone(),
             adapter: self.adapter.clone(),
             surface,
             config,
+            full_resolution: self.full_resolution,
             desk,
             overview: None,
             layer_thumbs: stark_engine::Offscreen::default(),
@@ -628,17 +706,23 @@ async fn finish_init(
     // before publishing the renderer, which is where the guarantee actually is.
     // Everything after that is handled by `onresize`.
     crate::platform::next_frame().await;
-    let (width, height) = canvas.laid_out_size();
-    canvas.set_buffer_size(width, height);
+    // One px per CSS px until the caller has read the preference, for the same reason.
+    let viewport = viewport_of(canvas.laid_out_size());
+    canvas.set_buffer_size(viewport.width, viewport.height);
 
     let caps = surface.get_capabilities(&adapter);
     let (format, color_space) = pick_surface(&caps, &surface.display_hdr_info(&adapter));
     tracing::info!(?format, ?color_space, "canvas surface");
 
-    let config = surface_config(&caps, format, color_space, (width, height));
+    let config = surface_config(
+        &caps,
+        format,
+        color_space,
+        (viewport.width, viewport.height),
+    );
     surface.configure(&gpu.device, &config);
 
-    let engine = Engine::new(gpu, format, Extent2::new(width, height));
+    let engine = Engine::new(gpu, format, viewport);
     let desk = Desk::new(engine, transfer_of(color_space));
     Renderer {
         canvas,
@@ -646,9 +730,53 @@ async fn finish_init(
         adapter,
         surface,
         config,
+        full_resolution: false,
         desk,
         overview: None,
         layer_thumbs: stark_engine::Offscreen::default(),
         frames_in_flight: Arc::new(AtomicU32::new(0)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EDGE: u32 = 8192;
+
+    #[test]
+    fn a_dense_display_is_drawn_at_its_own_resolution() {
+        assert_eq!(buffer_size((1280.0, 800.0), 1.0, true, EDGE), (1280, 800));
+        assert_eq!(buffer_size((1280.0, 800.0), 2.0, true, EDGE), (2560, 1600));
+        // The element's fraction is kept until the last step: whole CSS px at 1.5 would
+        // be a buffer one px short of the box it is stretched over.
+        let css = (1706.666, 960.0);
+        assert_eq!(buffer_size(css, 1.5, true, EDGE), (2560, 1440));
+    }
+
+    #[test]
+    fn sharpness_stops_at_the_caps() {
+        // A phone at three px each way is drawn at two.
+        assert_eq!(buffer_size((400.0, 800.0), 3.0, true, EDGE), (800, 1600));
+        // A 5K display gets a 4K screen's worth of px, not its own 14.7 M.
+        assert_eq!(buffer_size((2560.0, 1440.0), 2.0, true, EDGE), (3840, 2160));
+        // No edge the device cannot make.
+        assert_eq!(buffer_size((3000.0, 100.0), 2.0, true, 4096), (4096, 137));
+    }
+
+    /// The caps are on what sharpness adds, so no canvas is drawn softer for them than one
+    /// px per CSS px.
+    #[test]
+    fn no_canvas_is_softer_than_it_was() {
+        assert_eq!(buffer_size((6000.0, 3000.0), 2.0, true, EDGE), (6000, 3000));
+        assert_eq!(buffer_size((1280.0, 800.0), 2.0, false, EDGE), (1280, 800));
+    }
+
+    /// A page zoomed out has more CSS px than the display has px.
+    #[test]
+    fn a_page_zoomed_out_is_not_drawn_finer_than_the_display() {
+        for full in [true, false] {
+            assert_eq!(buffer_size((2560.0, 1600.0), 0.5, full, EDGE), (1280, 800));
+        }
     }
 }

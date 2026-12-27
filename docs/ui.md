@@ -45,6 +45,23 @@ surrounds it.
   fourth, `Hold`, is sent by the dwell watcher when the pointer stops moving
   mid-stroke — the drawing assist (§6.9). It is the frontend that has the clock,
   and the moves after it are still plain `To`s.
+- **The viewport is in CSS px and the drawing buffer is not.** Every pointer report and
+  every overlay on the canvas is in CSS px, so the engine's view is too; on a dense
+  display the buffer behind the element is finer, and `Engine::render_at` draws the one
+  at the resolution of the other. The scale factor meets the picture alone, at the last
+  step, so no gesture or handle has a conversion to forget. A line a shader draws a
+  fixed number of px wide (a selection's outline, a guide) is that many of the
+  display's, as it is in the native window.
+  - **Held by two caps** (`render::buffer_size`): two buffer px per CSS px, and a 4K
+    screen's worth of them in all, since the compositing attachments follow the buffer
+    (§6.4). Neither can make a canvas softer than one px per CSS px. The "Sharp canvas"
+    preference turns it off for a machine the caps are too generous to.
+  - **It does not add detail to the paint.** A tile holds one texel per canvas px, and
+    zoom 1 is one canvas px per CSS px, so at that zoom a dense display shows each texel
+    as a crisp block where the browser used to blur it. The detail gained is what a
+    zoomed-out view was throwing away, down to one texel per display px.
+  - The navigator's miniature is drawn at the canvas's density. Preset and layer
+    thumbnails are not; they are pictures shrunk to a fixed size either way.
 - **The brush is the frontend's, and the engine holds a projection.** The model's
   `BrushParams` is shaped for what a stroke's record needs — the shared tip knobs
   and *the* effect in force (§6.2, §6.12, §6.13) — but a brush is *edited* across
@@ -864,9 +881,9 @@ pressure, tilt, time, pointer kind, buttons, modifiers, and the coalesced list
 behind it. `platform::Coalesced` is already this struct less the modifiers.
 
 One rule keeps it honest: **a report is in the units of its own surface's
-viewport.** The web canvas sizes its drawing buffer in CSS px and the native one
-in device px (§11.1), so the scale factor is applied at the edge, by the frontend,
-and nothing below ever asks which frontend it is in.
+viewport.** The web canvas's viewport is in CSS px and the native one's in device px
+(§11.1), so the scale factor is applied at the edge, by the frontend, and nothing
+below ever asks which frontend it is in.
 
 **`storage::Backend`** — `get`/`set`/`remove` over text and `get_many`/`put`/
 `delete` over blobs, the blob half async. Exactly the six `platform::` calls

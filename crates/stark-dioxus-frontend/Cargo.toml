@@ -59,6 +59,8 @@ web-sys = { version = "0.3", features = [
     "NodeList",
     "Node",
     "DomRect",
+    # Hearing the display's density change (platform::on_density_change).
+    "MediaQueryList",
     "HtmlCanvasElement",
     "PointerEvent",
     # The app's shortcuts are bound to the window rather than to an element

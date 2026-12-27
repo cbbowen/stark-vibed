@@ -698,9 +698,23 @@ pub fn dispatch_quiet(state: AppState, command: impl Into<InputCommand>) {
 /// A report before the renderer exists is dropped, safe only because init re-reads the
 /// element just before publishing the renderer
 /// ([`Renderer::sync_to_canvas`](crate::render::Renderer::sync_to_canvas)).
-pub fn resize(state: AppState, width: u32, height: u32) {
+pub fn resize(state: AppState, width: f32, height: f32) {
     with_engine(state, |r| {
         r.resize(width, height);
+        if !r.gpu_behind() {
+            r.paint();
+        }
+    });
+}
+
+/// Match the canvas to its element again after something other than the element's size
+/// moved: the display's density, or whether to draw at it (`Prefs::full_resolution`).
+/// Repaints like [`resize`].
+pub fn resync_canvas(state: AppState) {
+    let full = state.prefs.peek().full_resolution;
+    with_engine(state, |r| {
+        r.set_full_resolution(full);
+        r.sync_to_canvas();
         if !r.gpu_behind() {
             r.paint();
         }

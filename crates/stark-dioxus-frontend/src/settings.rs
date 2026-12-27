@@ -111,6 +111,16 @@ pub fn SettingsModal(on_close: EventHandler<()>) -> Element {
                 onchange: move |v| prefs::set(state, |p| p.fast_commit = v),
             }
             SettingToggle {
+                id: "full-resolution",
+                label: "Sharp canvas",
+                description: "Draw the canvas at your screen\u{2019}s full resolution. Turn this off if painting feels slow: the picture gets softer, and each frame can be as little as a quarter of the work.",
+                // Shown and inert on a screen it cannot change, for the row below's reason.
+                note: (crate::platform::device_pixel_ratio() <= 1.0)
+                    .then(|| "Makes no difference on this screen.".to_string()),
+                checked: view.full_resolution,
+                onchange: move |v| prefs::set(state, |p| p.full_resolution = v),
+            }
+            SettingToggle {
                 id: "show-peer-selections",
                 label: "Show others' selections",
                 description: "Outline the regions your collaborators have selected, each in their own color.",

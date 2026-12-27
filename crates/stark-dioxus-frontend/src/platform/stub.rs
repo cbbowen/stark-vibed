@@ -20,8 +20,8 @@ pub struct KeyEvent;
 pub struct WindowEvent;
 
 impl Canvas {
-    pub fn laid_out_size(&self) -> (u32, u32) {
-        (1, 1)
+    pub fn laid_out_size(&self) -> (f32, f32) {
+        (1.0, 1.0)
     }
 
     pub fn set_buffer_size(&self, _width: u32, _height: u32) {}
@@ -146,6 +146,8 @@ pub async fn next_frame() {}
 pub fn device_pixel_ratio() -> f32 {
     1.0
 }
+
+pub fn on_density_change(_handler: impl Fn() + 'static) {}
 
 pub fn now_seconds() -> f64 {
     0.0

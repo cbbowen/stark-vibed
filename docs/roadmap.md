@@ -82,8 +82,6 @@ are §11.2's.
   prefiltered tile could have. What is left is the cost — supersampling pays
   more work to draw less picture, where a mip chain would pay less — so this
   stays unscheduled until profiling on a large document says otherwise.
-- **HiDPI** — the web canvas uses a 1× drawing buffer (CSS pixels); multiply by
-  `devicePixelRatio` for crisp rendering on retina displays.
 - **Damage tracking** (§6.3) — the **view-AABB cull half is done**: pass A's draw
   list is built only from tiles the render's view can reach, so its cost follows
   the viewport rather than the document. What is left is the *per-version damage

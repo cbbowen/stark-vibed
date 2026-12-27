@@ -271,6 +271,19 @@ impl Engine {
         self.render_view(target, RenderSpec::screen(self.view), Attachments::Screen);
     }
 
+    /// [`render`](Self::render) into a target of `size` pixels, which need not be the
+    /// viewport's: the same picture, drawn finer or coarser.
+    ///
+    /// For a surface whose pixels are smaller than the units its frontend reports in. The
+    /// engine's view stays in those units, so nothing a pointer or an overlay is measured
+    /// against moves; the scale factor is applied here, to the picture alone. What is a
+    /// fixed number of pixels wide — a selection's outline, a guide's line — is that many
+    /// of the *target's*.
+    pub fn render_at(&mut self, target: &wgpu::TextureView, size: Extent2) {
+        let view = self.view.at_resolution(size);
+        self.render_view(target, RenderSpec::screen(view), Attachments::Screen);
+    }
+
     /// Render the document through `view` into a target that is **not** the engine's
     /// own substrate — a second substrate showing the same document (§11), the
     /// navigator's miniature being the consumer.

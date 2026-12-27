@@ -89,6 +89,22 @@ impl ViewTransform {
         }
     }
 
+    /// The same view on a target of `size` pixels: what the viewport shows, at another
+    /// resolution (§6.4).
+    ///
+    /// For a frontend whose reports are in units coarser than the display's own — CSS px on
+    /// a high-density screen. The view it steers by stays in the units its pointer arrives
+    /// in, and only the picture is drawn finer. The zoom follows the width, so `size` is
+    /// the viewport scaled and rounded; an axis that rounds the other way is off by less
+    /// than a pixel across the whole target.
+    pub(crate) fn at_resolution(self, size: Extent2) -> Self {
+        Self {
+            zoom: self.zoom * size.width as f32 / self.viewport.width.max(1) as f32,
+            viewport: size,
+            ..self
+        }
+    }
+
     /// The canvas→screen linear map with the zoom divided out: the mirror, then the
     /// rotation. Orthogonal (`|det| = 1`), so its transpose is its inverse — which is
     /// why the view keeps an angle and a flag rather than a free matrix that would
@@ -947,6 +963,29 @@ mod tests {
         ] {
             assert!(!rect.contains(c), "{c:?} is nowhere near the viewport");
         }
+    }
+
+    /// A finer target shows the same piece of canvas: each corner of it is the corner the
+    /// viewport has, and the same tiles are drawn.
+    #[test]
+    fn a_finer_target_shows_the_same_canvas() {
+        let v = ViewTransform {
+            rotation: 0.3,
+            flip_h: true,
+            ..view(Vec2::new(120.0, -40.0), 0.75, Extent2::new(800, 600))
+        };
+        let fine = v.at_resolution(Extent2::new(1200, 900));
+        assert_eq!(fine.viewport, Extent2::new(1200, 900));
+        for at in [Vec2::ZERO, Vec2::new(800.0, 0.0), Vec2::new(310.0, 600.0)] {
+            let (coarse, fine) = (v.screen_to_canvas(at), fine.screen_to_canvas(at * 1.5));
+            assert!(coarse.distance(fine) < 1e-2, "{coarse} against {fine}");
+        }
+        assert_eq!(fine.visible_tiles(), v.visible_tiles());
+        assert_eq!(
+            v.at_resolution(v.viewport),
+            v,
+            "and its own size changes nothing"
+        );
     }
 
     /// Supersampling scales zoom and viewport together, so it must name the same

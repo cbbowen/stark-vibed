@@ -74,6 +74,7 @@ pub async fn run(state: AppState) {
     // 3.
     light_default(&mut r).await;
     // 4.
+    r.set_full_resolution(state.prefs.peek().full_resolution);
     r.sync_to_canvas();
     r.paint();
     // 5.
@@ -96,6 +97,7 @@ pub async fn run(state: AppState) {
         tracing::info!("joining shared session from URL fragment");
         collab::join(state, ticket);
     }
+    platform::on_density_change(move || state::resync_canvas(state));
     files::bind_file_launch(state);
     images::bind_paste(state);
     // 11.

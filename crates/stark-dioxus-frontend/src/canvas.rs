@@ -130,7 +130,7 @@ pub fn Canvas() -> Element {
             class: canvas_class,
             onresize: move |e| {
                 if let Ok(size) = e.get_content_box_size() {
-                    resize(state, size.width as u32, size.height as u32);
+                    resize(state, size.width as f32, size.height as f32);
                 }
             },
             // Strokes and pans capture the pointer (like the pads/pickers): leaving the
