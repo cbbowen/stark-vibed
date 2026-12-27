@@ -16,27 +16,33 @@
 //! And the third thing, which is neither: **the guard on the way out**. A painting
 //! lives in a tab until one of the two above puts it somewhere else, so closing the
 //! tab is a way to lose it, and [`guard_unload`] is what makes the browser ask first.
+//! Replacing it from inside the app is the other way, and [`consent`] is what asks then.
+//! What neither can ask about, a crash above all, is `crate::recovery`'s.
 
 use dioxus::dioxus_core::spawn_forever;
 use dioxus::prelude::*;
+use futures_channel::oneshot;
 
+use crate::dialogs::{self, DialogId};
 use crate::icons::icon;
+use crate::notices;
 use crate::panels::frame::use_selected_frame;
 use crate::platform::{download_bytes, pick_file};
-use crate::state::{AppState, use_obs_opt};
+use crate::state::{AppState, root_signal, use_obs_opt};
 use crate::widgets::Modal;
 use stark_engine::{Background, ExportScale, Rendered};
 use stark_model::document::LayerId;
 use stark_ui::bounds::piece_frame;
 use stark_ui::desk::Replacement;
+use stark_ui::files::{Consent, Leaving};
 
 /// Object before the page goes away, if the document on screen holds work this
 /// browser is the only copy of. Bound once by the root (`crate::app`), for the life of the page.
 ///
-/// This app keeps the painting in the tab: there is no autosave and no server, so a
-/// reload or a closed tab is the end of anything neither Save nor Export has taken
-/// out. The browser's own confirmation is the only thing standing in front of that,
-/// and taking it costs a predicate.
+/// This app keeps the painting in the tab, and there is no server. A recovery copy in the
+/// browser (`crate::recovery`) is best effort and a moment behind, so the browser's own
+/// confirmation still stands in front of a reload or a closed tab, and taking it costs a
+/// predicate.
 ///
 /// **Only when there is something to lose**, which is the whole design of
 /// [`unsaved`] — a guard that objects to closing an untouched canvas is one the user
@@ -48,13 +54,15 @@ pub fn guard_unload(state: AppState) {
 
 /// Whether the document holds committed work that no file does.
 ///
-/// Two halves, one from each side of the boundary, because neither side can answer
-/// it alone:
+/// In parts, from both sides of the boundary, because neither side can answer it alone:
 ///
 /// - the engine says whether the committed document has moved since it *arrived*
 ///   ([`ObservableState::edited`]) — which is how a fresh canvas and a
 ///   just-opened file both come out clean without this module having to know every
 ///   way a document can be replaced;
+/// - this app says whether what arrived was itself unsaved work, handed back
+///   ([`Signals::recovered`](crate::state::Signals::recovered)), which the engine cannot
+///   tell from any other file;
 /// - this browser says which revision it last wrote to a file
 ///   ([`Signals::written_revision`](crate::state::Signals::written_revision)), which is not a thing a document can notice
 ///   happening to it.
@@ -66,11 +74,94 @@ pub fn guard_unload(state: AppState) {
 /// [`ObservableState::edited`]: stark_engine::ObservableState::edited
 pub fn unsaved(state: AppState) -> bool {
     let written = *state.written_revision.peek();
+    let recovered = *state.recovered.peek();
     state
         .obs
         .peek()
         .as_ref()
-        .is_some_and(|o| stark_ui::files::unsaved(o.edited, o.doc_revision, written))
+        .is_some_and(|o| stark_ui::files::unsaved(o.edited || recovered, o.doc_revision, written))
+}
+
+/// A question about the painting on the canvas, waiting for its answer.
+pub struct Question {
+    about: Leaving,
+    /// Dropped unanswered when the dialog is dismissed, which is the answer "no".
+    answer: oneshot::Sender<Consent>,
+}
+
+/// The one question that can be waiting, a field of
+/// [`Signals`](crate::state::Signals). A hook.
+pub fn question_signal() -> Signal<Option<Question>> {
+    root_signal(|| None)
+}
+
+/// Leave to replace the painting on the canvas: at once where that loses nothing, or once
+/// the user has said so. `None` is "no", and the caller changes nothing.
+///
+/// [`replace_document`](crate::state::replace_document) takes what this answers, so every
+/// way in comes through here.
+pub async fn consent(state: AppState, about: Leaving) -> Option<Consent> {
+    if let Some(consent) = Consent::unasked(unsaved(state)) {
+        return Some(consent);
+    }
+    let (answer, answered) = oneshot::channel();
+    let mut question = state.question;
+    // A question already waiting is answered "no" by being replaced: the later act is the
+    // one the user is looking at.
+    question.set(Some(Question { about, answer }));
+    dialogs::open(state, DialogId::Leaving);
+    answered.await.ok()
+}
+
+/// The question [`consent`] asks.
+#[component]
+pub fn LeavingModal(on_close: EventHandler<()>) -> Element {
+    let state = use_context::<AppState>();
+    let mut question = state.question;
+    // However the dialog went — Cancel, Escape, a press outside — a question still here was
+    // not answered.
+    use_drop(move || drop(question.write().take()));
+    let warning = question.read().as_ref().map(|q| q.about.warning());
+    let mut carry_on = move || {
+        let asked = question.write().take();
+        on_close.call(());
+        if let Some(asked) = asked {
+            // An asker that has gone away needs no answer.
+            let _ = asked.answer.send(Consent::answered());
+        }
+    };
+
+    rsx! {
+        Modal { on_close,
+            div { class: "modal-title", {Leaving::TITLE} }
+            if let Some(warning) = warning {
+                div { class: "modal-subtitle", "{warning}" }
+            }
+            div { class: "modal-actions",
+                button {
+                    class: "btn btn-secondary",
+                    onclick: move |_| on_close.call(()),
+                    {Leaving::CANCEL}
+                }
+                button {
+                    class: "btn btn-secondary",
+                    onclick: move |_| carry_on(),
+                    {Leaving::DISCARD}
+                }
+                button {
+                    class: "btn btn-primary",
+                    onclick: move |_| {
+                        // A save that failed has said so, and leaves the question standing.
+                        if save_document(state) {
+                            carry_on();
+                        }
+                    },
+                    {icon(stark_ui::icons::SAVE)}
+                    {Leaving::SAVE}
+                }
+            }
+        }
+    }
 }
 
 /// The committed revision the chrome is being shown — what a file written now would
@@ -93,7 +184,21 @@ fn mark_written(state: AppState, revision: u64) {
     written.set(revision);
 }
 
-/// Write the document — the action log, not the pixels (§8).
+/// The document as Save writes it, or why it could not be. `None` before there is one.
+///
+/// Peeked: a handler and a detached task ask it, and neither is a render.
+pub fn document_bytes(state: AppState) -> Option<Result<Vec<u8>, String>> {
+    let resolvable = stark_ui::assets::resolvable();
+    state.renderer.peek().as_ref().map(|r| {
+        r.desk
+            .engine()
+            .save_bytes_resolvable(&resolvable)
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// Write the document — the action log, not the pixels (§8). Whether it left the app;
+/// where it did not, that has been said on screen.
 ///
 /// Lean: content this build ships with is named but not carried, because the
 /// bundle is what a `.stark` file weighs. A log is fitted paths; a canvas substrate is
@@ -101,42 +206,52 @@ fn mark_written(state: AppState, revision: u64) {
 /// almost none is the painting. Opening one resolves those ids out of the app's
 /// own files (`crate::builtin_ids`), and the catalog is append-only so that keeps
 /// working.
-pub fn save_document(state: AppState) {
-    let resolvable = stark_ui::assets::resolvable();
-    let bytes = state
-        .renderer
-        .read()
-        .as_ref()
-        .map(|r| r.desk.engine().save_bytes_resolvable(&resolvable));
+pub fn save_document(state: AppState) -> bool {
+    let Some(bytes) = document_bytes(state) else {
+        return false;
+    };
     // The revision those bytes are of. Nothing between here and the write is
     // asynchronous, so it is still the one on screen when the file lands.
     let written = shown_revision(state);
-    match bytes {
-        Some(Ok(bytes)) => {
-            match download_bytes(
-                &bytes,
-                &stark_ui::files::default_name(),
-                "application/octet-stream",
-            ) {
-                Ok(()) => {
-                    if let Some(revision) = written {
-                        mark_written(state, revision);
-                    }
-                }
-                Err(e) => tracing::error!("save failed: {e}"),
-            }
-        }
-        Some(Err(e)) => tracing::error!("could not serialize the document: {e}"),
-        None => {}
+    let saved = bytes.and_then(|bytes| {
+        download_bytes(
+            &bytes,
+            &stark_ui::files::default_name(),
+            "application/octet-stream",
+        )
+    });
+    if let Err(why) = saved {
+        notices::say(state, format!("Your painting wasn\u{2019}t saved: {why}."));
+        return false;
     }
+    if let Some(revision) = written {
+        mark_written(state, revision);
+    }
+    true
+}
+
+/// Ask for a file and hand its name and bytes to `on_file`, saying so if it will not
+/// read. A picker called off does nothing.
+///
+/// Called straight from the handler of the gesture that asked: a browser opens a file
+/// picker nowhere else ([`pick_file`]).
+pub fn pick(state: AppState, accept: &str, on_file: impl FnOnce(String, Vec<u8>) + 'static) {
+    pick_file(accept, move |picked| match picked {
+        Ok((name, bytes)) => on_file(name, bytes),
+        Err(why) => unreadable(state, &why),
+    });
+}
+
+/// Say that a file the user handed over could not be read.
+pub fn unreadable(state: AppState, why: &str) {
+    notices::say(state, format!("That file couldn\u{2019}t be read: {why}."));
 }
 
 /// Replace the document with one read from disk. Its full undo history comes back
 /// with it, because the file *is* the history (§8).
 pub fn open_document(state: AppState) {
-    // Called straight from the menu handler: a file picker may only be opened
-    // inside the user gesture that asked for it.
-    pick_file(
+    pick(
+        state,
         &format!(".{}", stark_ui::files::DOC_EXT),
         move |_name, bytes| open_bytes(state, bytes),
     );
@@ -156,11 +271,15 @@ pub fn open_document(state: AppState) {
 ///   second launch reaches the *running* app instead of reloading it. That is the
 ///   least destructive of the choices on offer: a reload would throw the open
 ///   painting away before the new file had even been read, whereas this path
-///   refuses a bad file with the current one still on screen.
+///   refuses a bad file with the current one still on screen, and asks before
+///   replacing one that is not saved ([`consent`]).
 pub fn bind_file_launch(state: AppState) {
-    crate::platform::on_file_launch(move |name, bytes| {
-        tracing::info!(name, bytes = bytes.len(), "opening a launched file");
-        open_bytes(state, bytes);
+    crate::platform::on_file_launch(move |launched| match launched {
+        Ok((name, bytes)) => {
+            tracing::info!(name, bytes = bytes.len(), "opening a launched file");
+            open_bytes(state, bytes);
+        }
+        Err(why) => unreadable(state, &why),
     });
 }
 
@@ -168,35 +287,50 @@ pub fn bind_file_launch(state: AppState) {
 /// after the file is in hand, shared with [`bind_file_launch`] and with a document
 /// **dropped** onto the window (`crate::images::drop_files`, §23.4).
 pub(crate) fn open_bytes(state: AppState, bytes: Vec<u8>) {
-    let file = match stark_model::DocumentFile::from_bytes(&bytes) {
-        Ok(file) => file,
-        Err(e) => return tracing::error!("could not open that file: {e}"),
-    };
-    // What the file names but does not carry, less whatever this session has
-    // already loaded. Empty for a document saved with everything bundled.
-    let owed = {
-        let renderer = state.renderer;
-        let guard = renderer.read();
-        let Some(r) = guard.as_ref() else { return };
-        r.desk.engine().unresolved_content(&file)
-    };
     spawn_forever(async move {
-        // Resolved out of this build's own assets, and *before* the replay. A file
-        // has no peer to fall back on, so content this build cannot produce refuses
-        // it — which is the whole reason the shipped catalog is append-only.
-        let Some(supplied) = crate::builtin_ids::settle(&owed).await else {
-            return;
-        };
-        let owed: Vec<_> = supplied.iter().map(|(n, b)| (*n, b.as_slice())).collect();
-        // Refused without touching the open document when an install fails — bytes
-        // that hash to something other than the id they were fetched for.
-        let loaded = crate::state::replace_document(state, Replacement::Open(&file), &owed);
-        match loaded {
-            Some(Ok(())) => tracing::info!(bytes = bytes.len(), "document loaded"),
-            Some(Err(e)) => tracing::error!("could not open that painting: {e}"),
-            None => {}
+        if let Err(why) = open_painting(state, &bytes).await {
+            notices::say(state, why);
         }
     });
+}
+
+/// Replace the document with the one `bytes` hold: `false` if the user would rather keep
+/// what is on the canvas, and an error, in words for them, if it cannot be opened.
+///
+/// **Everything that can refuse the file is asked first**, so nobody is made to choose
+/// what becomes of their painting over a file that was never going to open.
+pub async fn open_painting(state: AppState, bytes: &[u8]) -> Result<bool, String> {
+    let refused = |why: String| format!("That painting couldn\u{2019}t be opened: {why}.");
+    let not_ready = || refused("the canvas isn\u{2019}t ready".to_string());
+    let file = stark_model::DocumentFile::from_bytes(bytes).map_err(|e| refused(e.to_string()))?;
+    // What the file names but does not carry, less whatever this session has
+    // already loaded. Empty for a document saved with everything bundled.
+    let owed = state
+        .renderer
+        .peek()
+        .as_ref()
+        .map(|r| r.desk.engine().unresolved_content(&file))
+        .ok_or_else(not_ready)?;
+    // Resolved out of this build's own assets, and *before* the replay. A file has no peer
+    // to fall back on, so content this build cannot produce refuses it — which is the whole
+    // reason the shipped catalog is append-only.
+    let supplied = crate::builtin_ids::settle(&owed).await.ok_or_else(|| {
+        refused(
+            "it uses a brush or a surface that this version of Stark couldn\u{2019}t load"
+                .to_string(),
+        )
+    })?;
+    let owed: Vec<_> = supplied.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+    let Some(consent) = consent(state, Leaving::Open).await else {
+        return Ok(false);
+    };
+    // Refused without touching the open document when an install fails — bytes that hash to
+    // something other than the id they were fetched for.
+    crate::state::replace_document(state, consent, Replacement::Open(&file), &owed)
+        .ok_or_else(not_ready)?
+        .map_err(|e| refused(e.to_string()))?;
+    tracing::info!(bytes = bytes.len(), "document loaded");
+    Ok(true)
 }
 
 /// Scale presets for the export dialog. A multiplier is the honest unit here: the

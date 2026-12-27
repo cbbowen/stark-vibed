@@ -19,8 +19,9 @@ use dioxus::dioxus_core::spawn_forever;
 use dioxus::html::HasFileData;
 use dioxus::prelude::*;
 
-use crate::platform::{decode_image, pick_file};
+use crate::platform::decode_image;
 use crate::state::{AppState, dispatch};
+use crate::{files, notices};
 use stark_assetid::Picture;
 use stark_engine::command::DocCommand;
 use stark_model::geom::{IVec2, Vec2};
@@ -50,9 +51,7 @@ enum At {
 
 /// Ask for an image file and place it — the menu entry.
 pub fn import_image(state: AppState) {
-    // Called straight from the menu handler: a file picker may only be opened inside
-    // the user gesture that asked for it (`platform::pick_file`).
-    pick_file(ACCEPT, move |name, bytes| {
+    files::pick(state, ACCEPT, move |name, bytes| {
         place_bytes(state, Some(name), bytes, At::Viewport)
     });
 }
@@ -69,7 +68,7 @@ pub fn import_image(state: AppState) {
 /// gesture the manifest's `file_handlers` already answers for a double-click (§11,
 /// [`crate::files::bind_file_launch`]). Anything else is offered to the image decoder,
 /// which is the browser's, so what it accepts is the platform's question rather than
-/// this build's (§23.4); a file it cannot read logs and places nothing.
+/// this build's (§23.4); a file it cannot read is said so and places nothing.
 ///
 /// The first file only, like the launch queue and for its reason: this is one gesture
 /// with one drop point, and a second image placed at the same spot would land under the
@@ -88,10 +87,10 @@ pub fn drop_files(state: AppState, e: &Event<DragData>) {
         let name = file.name();
         let bytes = match file.read_bytes().await {
             Ok(bytes) => bytes.to_vec(),
-            Err(e) => return tracing::error!(name, "could not read the dropped file: {e}"),
+            Err(e) => return files::unreadable(state, &e.to_string()),
         };
         if is_document(&name) {
-            return crate::files::open_bytes(state, bytes);
+            return files::open_bytes(state, bytes);
         }
         place_bytes(state, Some(name), bytes, at);
     });
@@ -111,7 +110,11 @@ fn is_document(name: &str) -> bool {
 /// for a permission and does not carry images in every browser
 /// ([`platform::on_window_paste`](crate::platform::on_window_paste)).
 pub fn bind_paste(state: AppState) {
-    crate::platform::on_window_paste(move |bytes| {
+    crate::platform::on_window_paste(move |pasted| {
+        let bytes = match pasted {
+            Ok(bytes) => bytes,
+            Err(why) => return files::unreadable(state, &why),
+        };
         // No name: the clipboard has no filename to offer, so the layer is described by
         // its place in the stack, which is what an unnamed layer is for. And no point:
         // Ctrl+V is a keystroke, so the pointer is wherever it was left rather than
@@ -129,85 +132,90 @@ pub fn bind_paste(state: AppState) {
 /// through — the hazard `files::ExportModal` avoids by doing the opposite.
 fn place_bytes(state: AppState, name: Option<String>, bytes: Vec<u8>, at: At) {
     spawn_forever(async move {
-        let Decoded {
-            width,
-            height,
-            rgba,
-        } = match decode_image(bytes).await {
-            Ok(decoded) => decoded,
-            Err(e) => return tracing::error!("could not read that image: {e}"),
-        };
-        // Into the engine's picture store, which answers with the **content id** the
-        // action references — the same two-step a custom brush shape takes (§6.6,
-        // §23). Re-encoded as a canonical PNG on the way in, so what is stored, saved
-        // and sent is the form the id actually names.
-        let png = match (Picture {
-            width,
-            height,
-            pixels: rgba,
-        })
-        .encode()
-        {
-            Ok(png) => png,
-            Err(e) => return tracing::error!("could not encode that image: {e}"),
-        };
-        let Some(Ok(id)) =
-            crate::state::with_engine_quiet(state, |r| r.desk.engine().import_picture(&png))
-        else {
-            return tracing::error!(width, height, "the canvas could not take that image");
-        };
-        // **Before the commit that names it**, which is the ordering `add_content`
-        // documents: an action broadcast without its content registered leaves every
-        // receiver unable to fetch what it needs (§12.4). A no-op when solo.
-        crate::collab::offer(state, stark_net::AssetNeed::Picture(id), png);
-
-        // Centred on whatever the gesture meant ([`At`]). The view is the frontend's
-        // (§18.1.2), so this is the frontend's arithmetic — the engine is told a
-        // position, not a policy.
-        //
-        // Rounded to whole canvas pixels, because that is what the action carries and
-        // what makes the placement resample nothing (§23). The engine could not round
-        // it for us without the rounding becoming invisible at the call site.
-        let Some(at) = crate::state::with_engine_quiet(state, |r| {
-            let view = r.desk.engine().view();
-            let middle = match at {
-                At::Viewport => view.center,
-                At::Pointer(p) => view.screen_to_canvas(p),
-            };
-            IVec2::new(
-                (middle.x - width as f32 * 0.5).round() as i32,
-                (middle.y - height as f32 * 0.5).round() as i32,
-            )
-        }) else {
-            return tracing::error!("the canvas is not ready yet");
-        };
-
-        // Above the layer being worked on, so a reference photograph lands over the
-        // drawing rather than under it — and in that layer's own stack, so placing one
-        // while inside a group keeps it in the group (§14.8).
-        //
-        // Read once into a scope that ends before the dispatch below. A projection
-        // guard held across the command would be borrowed while `dispatch` publishes
-        // the new one, which is the borrow panic `crate::state` warns about.
-        // The rule every add shares (`layer_tree::placement`).
-        let (carrier, above) = {
-            let obs = state.obs.peek();
-            if obs.is_none() {
-                return tracing::error!("the canvas is not ready yet");
-            }
-            stark_ui::layer_tree::placement(obs.as_ref())
-        };
-
-        tracing::info!(width, height, ?name, "placing an image");
-        dispatch(
-            state,
-            DocCommand::PlaceImage {
-                carrier,
-                above,
-                at,
-                name,
-                image: id,
-            },
-        );
+        if let Err(why) = place(state, name, bytes, at).await {
+            notices::say(state, format!("That image wasn\u{2019}t placed: {why}."));
+        }
     });
+}
+
+/// [`place_bytes`]'s work, or why it was not done.
+async fn place(
+    state: AppState,
+    name: Option<String>,
+    bytes: Vec<u8>,
+    at: At,
+) -> Result<(), String> {
+    const NOT_READY: &str = "the canvas isn\u{2019}t ready";
+    let Decoded {
+        width,
+        height,
+        rgba,
+    } = decode_image(bytes).await?;
+    // Into the engine's picture store, which answers with the **content id** the
+    // action references — the same two-step a custom brush shape takes (§6.6,
+    // §23). Re-encoded as a canonical PNG on the way in, so what is stored, saved
+    // and sent is the form the id actually names.
+    let png = Picture {
+        width,
+        height,
+        pixels: rgba,
+    }
+    .encode()
+    .map_err(|e| e.to_string())?;
+    let id = crate::state::with_engine_quiet(state, |r| r.desk.engine().import_picture(&png))
+        .ok_or(NOT_READY)?
+        .map_err(|e| e.to_string())?;
+    // **Before the commit that names it**, which is the ordering `add_content`
+    // documents: an action broadcast without its content registered leaves every
+    // receiver unable to fetch what it needs (§12.4). A no-op when solo.
+    crate::collab::offer(state, stark_net::AssetNeed::Picture(id), png);
+
+    // Centred on whatever the gesture meant ([`At`]). The view is the frontend's
+    // (§18.1.2), so this is the frontend's arithmetic — the engine is told a
+    // position, not a policy.
+    //
+    // Rounded to whole canvas pixels, because that is what the action carries and
+    // what makes the placement resample nothing (§23). The engine could not round
+    // it for us without the rounding becoming invisible at the call site.
+    let at = crate::state::with_engine_quiet(state, |r| {
+        let view = r.desk.engine().view();
+        let middle = match at {
+            At::Viewport => view.center,
+            At::Pointer(p) => view.screen_to_canvas(p),
+        };
+        IVec2::new(
+            (middle.x - width as f32 * 0.5).round() as i32,
+            (middle.y - height as f32 * 0.5).round() as i32,
+        )
+    })
+    .ok_or(NOT_READY)?;
+
+    // Above the layer being worked on, so a reference photograph lands over the
+    // drawing rather than under it — and in that layer's own stack, so placing one
+    // while inside a group keeps it in the group (§14.8).
+    //
+    // Read once into a scope that ends before the dispatch below. A projection
+    // guard held across the command would be borrowed while `dispatch` publishes
+    // the new one, which is the borrow panic `crate::state` warns about.
+    // The rule every add shares (`layer_tree::placement`).
+    let (carrier, above) = {
+        let obs = state.obs.peek();
+        if obs.is_none() {
+            return Err(NOT_READY.to_string());
+        }
+        stark_ui::layer_tree::placement(obs.as_ref())
+    };
+
+    tracing::info!(width, height, ?name, "placing an image");
+    dispatch(
+        state,
+        DocCommand::PlaceImage {
+            carrier,
+            above,
+            at,
+            name,
+            image: id,
+        },
+    );
+    Ok(())
 }

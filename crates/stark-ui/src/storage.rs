@@ -2,7 +2,7 @@
 //! everything behind it is kept in.
 //!
 //! [`Store`] is the whole list of records — the shape, substrate, preset, gradient and
-//! quick-brush libraries, the ⚙ dialog's settings, the chord table, the drag table,
+//! quick-brush libraries, the unsaved paintings, the ⚙ dialog's settings, the chord table, the drag table,
 //! what is on screen, what the tour has seen, this client's identity, and where the
 //! native frontend's window was. There were six formats between them once: JSON for
 //! two, a base64 field table for three, bare space-separated panel names, a tagged
@@ -51,6 +51,10 @@
 //! It is quota'd against the disk rather than against the settings, and it is
 //! asynchronous, which is the other half of what was wrong: `save_list` re-encodes a
 //! whole library per change, and it was doing that on the thread the canvas paints on.
+//!
+//! The unsaved painting kept for recovery is the second thing behind that door, and the
+//! one blob there named by *who wrote it* rather than by its content: each write
+//! replaces the last (`crate::recovery`).
 //!
 //! Content-addressing is what keeps that second door small. An id *names* its bytes
 //! (§19), so a write is idempotent, a re-import is free, there is no invalidation to
@@ -132,7 +136,6 @@
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use stark_model::AssetId;
 
 /// Every record this browser keeps, and the only place its key is written down.
 ///
@@ -193,6 +196,10 @@ pub enum Store {
     Slots,
     /// The gradient library (§22.3, `crate::gradients`).
     Gradients,
+    /// The unsaved paintings kept in case their tab goes away (`crate::recovery`) —
+    /// **the web frontend's alone** so far. A row here is when; the painting itself is
+    /// in the blob store.
+    Recovery,
     /// Where the window was and how big — **the native frontend's alone** (§11.1).
     ///
     /// A browser has no such thing to keep: a page is where the user put the tab. It
@@ -233,6 +240,7 @@ impl Store {
             Store::Presets => ("stark.presets", "the brush presets"),
             Store::Slots => ("stark.quick", "the quick brushes"),
             Store::Gradients => ("stark.gradients", "the gradient library"),
+            Store::Recovery => ("stark.recovery", "the recovered paintings"),
             Store::Window => ("stark.window", "the window's place"),
         }
     }
@@ -694,8 +702,12 @@ pub mod hex {
         T: Copy + Into<[u8; 32]>,
     {
         let bytes: [u8; 32] = (*value).into();
-        let text: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        s.serialize_str(&text)
+        s.serialize_str(&spell(bytes))
+    }
+
+    /// The spelling itself, which a blob's key shares with the row that names it.
+    pub(super) fn spell(bytes: [u8; 32]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     pub fn deserialize<'de, D, T>(d: D) -> Result<T, D::Error>
@@ -758,7 +770,8 @@ pub mod finite {
 // --- the blob store --------------------------------------------------------
 
 /// A type whose **bytes** this browser keeps beside its rows, each blob under the
-/// content id that names it.
+/// 32-byte id its row carries: the content id that names it for an asset library, the
+/// run that wrote it for a recovered painting (`crate::recovery`).
 ///
 /// A third trait rather than a fourth pair of functions taking a [`Store`], for the
 /// reason [`Record`] and [`Entry`] are traits: the type declares which record its
@@ -769,13 +782,16 @@ pub mod finite {
 pub trait Blob {
     /// Which record these bytes belong to.
     const STORE: Store;
+    /// What one blob is kept under. Declared by the type, for [`STORE`](Self::STORE)'s
+    /// reason: one record's id cannot be used to reach into another's bytes.
+    type Id: Copy + Into<[u8; 32]>;
 }
 
 /// Where one blob lives: the record's key, then the id, so everything a record owns
 /// sorts together and a second blob record is a second prefix rather than a schema
 /// change (`platform::BLOB_DB`).
-fn blob_key<T: Blob>(id: AssetId) -> String {
-    format!("{}/{}", T::STORE.named().0, id.to_hex())
+fn blob_key<T: Blob>(id: T::Id) -> String {
+    format!("{}/{}", T::STORE.named().0, hex::spell(id.into()))
 }
 
 /// One blob's read: its bytes, `None` where the store holds nothing under its key, or
@@ -796,7 +812,7 @@ pub type BlobRead = Result<Option<Vec<u8>>, String>;
 /// that failed is an `Err`**, the store's or one key's, and is kept apart for exactly
 /// that reason: an open another tab blocks, or one file another process holds, answered
 /// as missing would erase what it could not read.
-pub async fn blob_load_all<T: Blob>(ids: &[AssetId]) -> Result<Vec<BlobRead>, String> {
+pub async fn blob_load_all<T: Blob>(ids: &[T::Id]) -> Result<Vec<BlobRead>, String> {
     let keys: Vec<String> = ids.iter().map(|&id| blob_key::<T>(id)).collect();
     match backend() {
         Some(b) => b.blob_get_many(&keys).await,
@@ -813,7 +829,7 @@ pub async fn blob_load_all<T: Blob>(ids: &[AssetId]) -> Result<Vec<BlobRead>, St
 /// between the two then leaves a blob nothing points at, which costs some bytes; the
 /// other order, or a row written over bytes that did not land, leaves a row naming
 /// nothing, which the next load drops.
-pub async fn blob_save<T: Blob>(id: AssetId, bytes: &[u8]) -> Result<(), String> {
+pub async fn blob_save<T: Blob>(id: T::Id, bytes: &[u8]) -> Result<(), String> {
     let stored = match backend() {
         Some(b) => b.blob_put(&blob_key::<T>(id), bytes).await,
         None => Err("no store is installed".to_string()),
@@ -829,7 +845,7 @@ pub async fn blob_save<T: Blob>(id: AssetId, bytes: &[u8]) -> Result<(), String>
 
 /// Drop the bytes stored under `id` — **after** the row that named them, per
 /// [`blob_save`].
-pub async fn blob_remove<T: Blob>(id: AssetId) {
+pub async fn blob_remove<T: Blob>(id: T::Id) {
     if let Some(b) = backend() {
         b.blob_delete(&blob_key::<T>(id)).await;
     }
@@ -990,6 +1006,7 @@ pub(crate) mod fake {
 mod tests {
     use super::*;
     use serde::Deserialize;
+    use stark_model::AssetId;
     use std::collections::HashSet;
     use strum::VariantArray;
 
@@ -1201,6 +1218,7 @@ mod tests {
         struct Stamps;
         impl Blob for Stamps {
             const STORE: Store = Store::Shapes;
+            type Id = AssetId;
         }
         let key = blob_key::<Stamps>(id);
         assert_eq!(key, format!("stark.shapes/{}", id.to_hex()));

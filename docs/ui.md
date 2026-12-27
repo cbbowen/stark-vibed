@@ -618,8 +618,9 @@ surrounds it.
     checked in. Not a build step — a logo is not a build product, and nothing
     keys off its bytes the way `stark-assetid` keys off an asset's (§19).
 - **The painting lives in the tab, so the tab asks before it goes.** There is no
-  autosave and no server here: a reload, a closed tab, a followed link and the back
-  button are all the end of anything neither Save nor Export has taken out, and
+  server here, and the copy this browser keeps (below) is best effort: a reload, a
+  closed tab, a followed link and the back button all put anything neither Save nor
+  Export has taken out at risk, and
   `beforeunload` is the one place a page may object to that. `files::guard_unload`
   takes it. Bound in the root's body rather than at the end of the startup task,
   unlike the launch queue above — it is a predicate over the signals, so it wants no
@@ -637,7 +638,9 @@ surrounds it.
     silently missing from it. The frontend says which revision it last *wrote to a
     file* (`AppState::written_revision`), which is not a thing a document has any way
     to notice happening to it. "Unsaved" is the conjunction, and `files::unsaved` is
-    where the two meet.
+    where the two meet. One case needs a third word: a painting handed back by
+    recovery arrives like any other file, and is unsaved all the same
+    (`AppState::recovered`).
   - **Committed only.** A stroke in flight and an unlogged drag preview both move
     what is on screen without moving `doc_revision`, which is the same narrowness the
     navigator's miniature is keyed on — and a gesture is over long before a hand
@@ -648,6 +651,39 @@ surrounds it.
     the menu's job and stays the menu's job. What the guard asks is narrower — is
     any of this work *gone* — and that is the difference between an alarm worth
     reading and one raised over a copy the artist has just watched download.
+- **Replacing the painting asks too.** Open, a dropped or launched file, New and Join
+  each put another document where an unsaved one stands, so each asks first: save it,
+  give it up, or stay. The native window asks the same before it closes, which is its
+  `beforeunload`. The question and its words are `stark_ui::files::Leaving`, and
+  whether to ask at all is `files::unsaved` again.
+  - **The answer is a value, and the door takes it.** Both frontends' one way to
+    replace a document takes a `files::Consent`, which exists only where there was
+    nothing to lose or the question was answered. A fifth way in that forgot to ask
+    does not compile.
+  - **Asked last.** A file is read, parsed and settled before the question, so nobody
+    decides the fate of their painting over a file that was never going to open. A
+    join is the exception, and asks before it dials: arriving in a session and then
+    declining it would have announced this client to everyone there.
+- **A copy is kept for the endings nobody is asked about** — a crash, a dead battery, a
+  phone discarding a background tab (`crate::recovery`, over `stark_ui::recovery`). It
+  is the bytes Save writes, in the blob store (§25.6), written a couple of seconds
+  after the document changes and at once when the page is hidden.
+  - **It exists exactly while `files::unsaved` says yes.** A save, an export or a "don't
+    save" drops it, so whatever a start finds is work that would otherwise be gone, and
+    the offer it makes is never about a painting that is safe.
+  - **Never during a gesture, and never more than about a fiftieth of the time.**
+    Encoding is synchronous, on the thread the canvas paints from, and proportional to
+    the whole log; the wait before the next write stretches with what the last one cost
+    (`recovery::rest`).
+  - **One per tab.** Each run writes under its own random id and holds a Web Lock of that
+    name while it lives, so a start offers back only what a tab that is *gone* left
+    behind. The lock is the browser's to release, which is the point: no page has to
+    get a last word in.
+  - The native frontend does not do this yet.
+- **A failure with no surface of its own is a notice** (`crate::notices`): a line at the
+  top of the window that leaves by itself. A dialog says its own failures and an asset
+  library says its own; an act from a menu, a drop or a paste has nothing left on screen
+  to say them on, and used to say them to the console.
 
 Because the engine is frontend-agnostic, this layer stays thin. (An earlier
 interim cut ran on Dioxus *desktop* and bridged the canvas by reading the frame
@@ -2448,6 +2484,12 @@ Content-addressing is what keeps that door small. An id *names* its bytes (§19)
 so a write is idempotent, a re-import is free, there is nothing to invalidate and
 no schema to reconcile — which is exactly why the argument for JSON above does not
 reach it. There is nothing in a blob store to reconcile *by* name.
+
+One blob is not named by its content: the recovery copy of an unsaved painting (§11),
+which is under the id of the run that wrote it, because each write *replaces* the last
+and a content id would strand one painting per write. `Blob::Id` is what keeps the two
+apart — the type says what its bytes are kept under, so a run cannot be used to reach
+into the shape library.
 
 The two halves are held together by the **write order**, since no transaction
 spans two stores: *blob first, then the row; row first, then the blob.* A crash in

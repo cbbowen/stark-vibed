@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 use crate::render::{self, CANVAS_ID};
 use crate::state::{self, AppState, update_brush};
 use crate::{builtins, collab, commands, drags, files, gradients, images, library};
-use crate::{panels, platform, presets, slots, substrates, tutor};
+use crate::{panels, platform, presets, recovery, slots, substrates, tutor};
 use stark_engine::command::ViewCommand;
 use stark_ui::lighting::DEFAULT_ENVIRONMENT;
 
@@ -53,7 +53,10 @@ pub fn load_records(state: AppState) {
 ///    black.
 /// 10. **Join a session named in the URL; bind the file launch and paste**, which
 ///     both need an engine to load into.
-/// 11. **The tour, last**: every step above dispatches on the user's behalf, and a
+/// 11. **Offer back an unsaved painting**, which needs an engine to open into — unless
+///     the page was opened on a session, which is what its painter came for; the offer
+///     keeps until the next start.
+/// 12. **The tour, last**: every step above dispatches on the user's behalf, and a
 ///     tour listening to them would count the app starting as the artist at work.
 pub async fn run(state: AppState) {
     let mut r = match render::init(platform::canvas_by_id(CANVAS_ID)).await {
@@ -93,7 +96,9 @@ pub async fn run(state: AppState) {
     presets::apply_first(state);
     update_brush(state, |_, t| t.color = stark_ui::color::INITIAL_COLOR);
     // 10.
-    if let Some(ticket) = collab::url_ticket() {
+    let ticket = collab::url_ticket();
+    let joining = ticket.is_some();
+    if let Some(ticket) = ticket {
         tracing::info!("joining shared session from URL fragment");
         collab::join(state, ticket);
     }
@@ -101,6 +106,10 @@ pub async fn run(state: AppState) {
     files::bind_file_launch(state);
     images::bind_paste(state);
     // 11.
+    if !joining {
+        recovery::offer(state).await;
+    }
+    // 12.
     tutor::begin(state);
 }
 

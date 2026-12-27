@@ -58,6 +58,7 @@ use stark_model::{AssetId, AssetNeed, DocumentFile};
 use stark_net::{
     Broadcaster, CollabSession, Events, Joined, NetOptions, RemoteEvent, SessionTicket,
 };
+use stark_ui::files::Consent;
 
 use stark_ui::desk::Desk;
 
@@ -105,6 +106,8 @@ pub enum Done {
         events: Events,
         file: Box<DocumentFile>,
         owed: Vec<AssetNeed>,
+        /// Asked for before the link was dialed ([`join`]), and spent on the replacement.
+        consent: Consent,
     },
     /// A fresh link for a session that was already live.
     Link(String),
@@ -212,7 +215,10 @@ pub async fn host(doc: DocumentFile, assets: Vec<(AssetId, Vec<u8>)>) -> Done {
 /// The document is **not** installed here: replaying it is the engine's, the engine
 /// belongs to the view, and a future holding it across a dial is the one thing that
 /// would freeze the window while a relay thought about it.
-pub async fn join(link: String) -> Done {
+///
+/// `consent` is leave to replace the painting on the canvas, carried through to the view
+/// that will.
+pub async fn join(link: String, consent: Consent) -> Done {
     let Some(text) = stark_ui::collab::ticket_in(&link) else {
         return Done::Failed("there is no session link on the clipboard".to_string());
     };
@@ -234,6 +240,7 @@ pub async fn join(link: String) -> Done {
             events,
             file: Box::new(document),
             owed,
+            consent,
         },
         Some(Err(e)) => Done::Failed(format!("joining failed: {e}")),
         None => Done::Failed("joining failed: this build has no network runtime".to_string()),

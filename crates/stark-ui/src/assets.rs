@@ -518,6 +518,7 @@ impl<K: Kind> storage::Entry for Row<K> {
 
 impl<K: Kind> storage::Blob for Row<K> {
     const STORE: Store = K::STORE;
+    type Id = AssetId;
 }
 
 /// A stored row whose bytes would not read this session: kept, and not shown.

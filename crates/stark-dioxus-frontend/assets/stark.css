@@ -6228,3 +6228,57 @@ label.setting-text {
   width: 260px;
   font-size: 11px;
 }
+
+/* --- notices (notices.rs) --- */
+/* Over a dialog as well as the canvas: the act that failed may be the dialog's own
+   button. The column itself takes no pointer, so an empty one is not a dead strip across
+   the top of the painting. */
+.notices {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 110;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(480px, calc(100vw - 28px));
+  pointer-events: none;
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid #e8c07a59;
+  border-radius: 10px;
+  color: var(--panel-color);
+  background: var(--panel-solid);
+  box-shadow: 0 6px 24px #00000073;
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: auto;
+}
+
+/* A reason the platform gave can be one long unbroken name. */
+.notice-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* --- recovery dialog (recovery.rs) --- */
+.recovery-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.recovery-when {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}

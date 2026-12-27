@@ -119,6 +119,16 @@ pub struct Signals {
     /// document can notice. Not reset by a replacement, which is safe because `doc_revision`
     /// counts up for the page's life, past zero before the opening document exists.
     pub written_revision: Signal<u64>,
+    /// Whether the document on screen is unsaved work handed back by `crate::recovery`,
+    /// which the engine, having loaded it like any file, calls unedited. Read by
+    /// `files::unsaved`; cleared by [`replace_document`].
+    pub recovered: Signal<bool>,
+    /// What is being asked before the painting is replaced (`files::consent`).
+    pub question: Signal<Option<crate::files::Question>>,
+    /// The failures showing on screen (`crate::notices`).
+    pub notices: crate::notices::NoticeState,
+    /// The copy of an unsaved painting this browser keeps (`crate::recovery`).
+    pub recovery: crate::recovery::RecoveryState,
     /// Whether the user is holding space.
     pub space_down: Signal<bool>,
     /// The modifiers currently held, tracked off key events' modifier sets — so a change
@@ -293,6 +303,10 @@ impl AppState {
             renderer_ready: root_signal(|| false),
             shipped_landed: root_signal(|| 0),
             written_revision: root_signal(|| 0),
+            recovered: root_signal(|| false),
+            question: crate::files::question_signal(),
+            notices: crate::notices::NoticeState::new(),
+            recovery: crate::recovery::RecoveryState::new(),
             space_down: root_signal(|| false),
             held_mods: root_signal(Default::default),
             canvas_active: root_signal(|| false),
@@ -538,6 +552,9 @@ fn publish(state: AppState, snapshot: ObservableState) {
 /// `Some(Err)` is a refusal with the open document untouched. What a join skipped is
 /// logged here: a peer fetch supplies it, and the pump has nobody to tell.
 ///
+/// `_consent` is what [`files::consent`](crate::files::consent) answers, taken so that no
+/// caller can reach this without the unsaved painting having been asked about.
+///
 /// Leaves any live session first, even if the engine then refuses: a replacement does not
 /// stop the pump, the phase or the ticket in the URL, which would go on merging peers'
 /// actions into the new document (§12.4). Outside the engine hold because
@@ -549,6 +566,7 @@ fn publish(state: AppState, snapshot: ObservableState) {
 #[must_use = "a refusal leaves the old document on screen, which the caller has to say"]
 pub fn replace_document(
     state: AppState,
+    _consent: stark_ui::files::Consent,
     replacement: Replacement<'_>,
     owed: &[(AssetNeed, &[u8])],
 ) -> Option<stark_engine::Result<()>> {
@@ -567,6 +585,10 @@ pub fn replace_document(
                 tracing::warn!(?skipped, "owed content did not install; a peer supplies it");
             }
             publish(state, seen);
+            // A new document wholesale, which is a file's or nobody's work until its
+            // opener says otherwise (`recovery::recover`).
+            let mut recovered = state.recovered;
+            recovered.set(false);
             Ok(())
         }
         // Nothing the chrome shows moved — unless the device failed on the way, which
