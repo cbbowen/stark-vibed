@@ -78,6 +78,7 @@ fn apply(state: AppState, change: impl FnOnce(&mut Prefs)) -> bool {
         history_budget: _,
         fast_commit: _,
         full_resolution,
+        scroll_pans: _,
         hdr,
     } = now;
     // With no engine, `load_engine` pushes these later. Skipped rather than dispatched,

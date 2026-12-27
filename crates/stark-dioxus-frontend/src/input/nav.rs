@@ -249,7 +249,11 @@ impl Nav {
         }
     }
 
-    /// Cursor-anchored wheel zoom. Anchored by page position: it equals the
+    /// A scroll over the canvas: a cursor-anchored zoom, or a pan where the user has asked
+    /// for one (`Prefs::scroll_pans`). A pinch on a trackpad arrives as a scroll with Ctrl
+    /// held, so it zooms either way.
+    ///
+    /// Anchored by page position: it equals the
     /// canvas's own coordinates for full-viewport surfaces, and it is the only
     /// frame an element like the transform box (whose local coordinates move
     /// with it) can meaningfully report.
@@ -259,14 +263,29 @@ impl Nav {
         // A browser reports the wheel downward-positive, like a document being
         // scrolled; `nav::WheelDelta` is signed the way a hand turns it, so the sign
         // is flipped at this edge rather than in the shared rule.
-        let delta = match e.delta() {
-            WheelDelta::Pixels(d) => nav::WheelDelta::Pixels(-d.y as f32),
-            WheelDelta::Lines(d) => nav::WheelDelta::Lines(-d.y as f32),
-            WheelDelta::Pages(d) => nav::WheelDelta::Lines(-d.y as f32),
+        let (x, y) = match e.delta() {
+            WheelDelta::Pixels(d) => (
+                nav::WheelDelta::Pixels(-d.x as f32),
+                nav::WheelDelta::Pixels(-d.y as f32),
+            ),
+            WheelDelta::Lines(d) => (
+                nav::WheelDelta::Lines(-d.x as f32),
+                nav::WheelDelta::Lines(-d.y as f32),
+            ),
+            WheelDelta::Pages(d) => (
+                nav::WheelDelta::Lines(-d.x as f32),
+                nav::WheelDelta::Lines(-d.y as f32),
+            ),
         };
         let p = e.page_coordinates();
         let anchor = Vec2::new(p.x as f32, p.y as f32);
-        if let Some(command) = nav::wheel(anchor, nav::notches(delta)) {
+        let pans = self.state.prefs.peek().scroll_pans && !accel(e.modifiers());
+        let command = if pans {
+            nav::scroll(x, y)
+        } else {
+            nav::wheel(anchor, nav::notches(y))
+        };
+        if let Some(command) = command {
             dispatch(self.state, command);
         }
     }

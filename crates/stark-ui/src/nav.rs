@@ -47,7 +47,7 @@ pub const WHEEL_STEP: f32 = 1.15;
 /// puts the two within reach of one another.
 pub const WHEEL_PIXELS_PER_NOTCH: f32 = 40.0;
 
-/// One wheel report's vertical travel, in the unit the platform reported it in, signed
+/// One wheel report's travel along one axis, in the unit the platform reported it in, signed
 /// **positive away from the hand** — the sign [`wheel`] takes. Which way a platform
 /// counts is the frontend's one translation here: a browser reports downward-positive,
 /// like a document scrolling, and winit upward-positive.
@@ -169,6 +169,21 @@ pub fn wheel(anchor: Vec2, notches: f32) -> Option<ViewCommand> {
         anchor,
         factor: WHEEL_STEP.powf(notches),
     })
+}
+
+/// The pan a scroll of `delta` asks for: the canvas moves the way a document would, or
+/// `None` for one that went nowhere. For a hand that has asked for scrolling to move the
+/// canvas (`Prefs::scroll_pans`), where [`wheel`] is what every other scroll does.
+///
+/// `delta` is the canvas's own travel, positive right and down, in [`WheelDelta`]'s units.
+/// Lines are brought to pixels by the span a notch is worth ([`WHEEL_PIXELS_PER_NOTCH`]).
+pub fn scroll(x: WheelDelta, y: WheelDelta) -> Option<ViewCommand> {
+    let px = |d| match d {
+        WheelDelta::Lines(n) => n * WHEEL_PIXELS_PER_NOTCH,
+        WheelDelta::Pixels(px) => px,
+    };
+    let delta = Vec2::new(px(x), px(y));
+    (delta.is_finite() && delta != Vec2::ZERO).then_some(ViewCommand::Pan { delta })
 }
 
 /// How close to a quarter turn a turn has to land to be pulled onto it, radians (about
@@ -872,5 +887,21 @@ mod tests {
         let once = factor(wheel(Vec2::ZERO, 1.0));
         assert!((factor(wheel(Vec2::ZERO, 2.0)) - once * once).abs() < 1e-5);
         assert!(wheel(Vec2::ZERO, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_scroll_pans_by_its_own_travel() {
+        let pan = |x, y| match scroll(x, y) {
+            Some(ViewCommand::Pan { delta }) => Some(delta),
+            _ => None,
+        };
+        let px = WheelDelta::Pixels;
+        assert_eq!(pan(px(3.0), px(-7.5)), Some(Vec2::new(3.0, -7.5)));
+        assert_eq!(
+            pan(WheelDelta::Lines(0.0), WheelDelta::Lines(-1.0)),
+            Some(Vec2::new(0.0, -WHEEL_PIXELS_PER_NOTCH))
+        );
+        assert_eq!(pan(px(0.0), px(0.0)), None);
+        assert_eq!(pan(px(f32::NAN), px(1.0)), None);
     }
 }

@@ -293,6 +293,7 @@ pub fn TimelineBar() -> Element {
                     max: "{total}",
                     step: "1",
                     value: "{at}",
+                    aria_label: "Timeline",
                     title: "Drag to scrub; \u{2190}/\u{2192} step one action",
                     oninput: move |e| {
                         if let Ok(to) = e.value().parse::<usize>() {

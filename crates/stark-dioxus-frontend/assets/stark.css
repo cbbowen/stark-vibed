@@ -629,8 +629,13 @@ hr {
   opacity: 0.45;
   cursor: pointer;
   line-height: 1;
-  padding: 3px 5px;
-  margin: -3px -5px -3px 0;
+  justify-content: center;
+  /* The smallest box a finger or an unsteady hand is owed, and the margins hand back
+     what it takes beyond the glyph's own line. */
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: -4px -6px -4px 0;
   border-radius: 5px;
   transition: background-color 100ms ease, opacity 100ms ease;
 }
@@ -2458,6 +2463,28 @@ button.layer-remove:hover {
   pointer-events: auto;
 }
 
+/* A row's buttons are pressed over more than their 14px glyphs: the row's whole height,
+   and half the gap to each neighbour. An overlay rather than padding, so no glyph moves.
+   Release is out of flow, and so already what its own overlay is placed against. */
+button.layer-carry,
+button.layer-merge,
+button.layer-duplicate,
+button.layer-remove,
+button.layer-eye {
+  position: relative;
+}
+
+button.layer-carry::after,
+button.layer-merge::after,
+button.layer-duplicate::after,
+button.layer-remove::after,
+button.layer-release::after,
+button.layer-eye::after {
+  content: "";
+  position: absolute;
+  inset: -6px -3px;
+}
+
 /* --- and while they are hidden they give their width back to the name ---
    The four slots after the name, plus the gaps in front of them, are 4 x (14 + 6) =
    80px of a 252px row: nearly a third of it, held empty on every row the pointer is
@@ -2508,6 +2535,8 @@ button.layer-remove:hover {
 .layer-item:hover .layer-remove,
 .layer-item:hover .layer-eye {
   width: 14px;
+  /* Not clipped once out: the press area reaches past the slot. */
+  overflow: visible;
   margin-left: 0;
 }
 

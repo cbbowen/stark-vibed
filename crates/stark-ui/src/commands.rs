@@ -564,6 +564,11 @@ fn defaults() -> Vec<(Chord, Command)> {
         (ch(true, false, 'd'), Command::Deselect),
         (ch(true, false, 'a'), Command::Deselect),
         (ch(true, true, 'i'), Command::InvertSelection),
+        (ch(true, false, 's'), Command::SaveDocument),
+        (ch(true, false, 'o'), Command::OpenDocument),
+        // Bare rather than the Ctrl+T other editors use: a browser tab keeps that one
+        // for itself and never delivers it.
+        (ch(false, false, 't'), Command::Transform),
         // The three shape tools, each on the initial of its own name — Rect,
         // Ellipse, Lasso, which is the word its chip wears as well as the word
         // its palette row starts with ([`Command::word`]). A trio picked as a
@@ -1784,6 +1789,15 @@ mod tests {
             Command::InvertSelection.shortcut(&b).as_deref(),
             Some("Ctrl+Shift+I")
         );
+        assert_eq!(
+            Command::SaveDocument.shortcut(&b).as_deref(),
+            Some("Ctrl+S")
+        );
+        assert_eq!(
+            Command::OpenDocument.shortcut(&b).as_deref(),
+            Some("Ctrl+O")
+        );
+        assert_eq!(Command::Transform.shortcut(&b).as_deref(), Some("T"));
         assert_eq!(Command::BrushLarger.shortcut(&b).as_deref(), Some("]"));
         // The one advertisement with no chord row: a paste is the browser's
         // binding, not ours, and the registry still says so — and refuses to
@@ -1792,7 +1806,7 @@ mod tests {
         assert!(!Command::ImportImage.rebindable());
         // And an unbound command advertises nothing rather than panicking in
         // the chrome — the shortcut column simply is not rendered.
-        assert_eq!(Command::SaveDocument.shortcut(&b), None);
+        assert_eq!(Command::Settings.shortcut(&b), None);
     }
 
     /// A chord as a capture would build it.

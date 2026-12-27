@@ -25,7 +25,7 @@
 //! ([`StartupFailure`](crate::render::StartupFailure)): there is no engine, so
 //! there is no projection to carry it and no document to offer to save. It is
 //! the **more likely** of the two by a wide margin — a browser without WebGPU is
-//! Safari before 26, Firefox without the flag, a blocklisted driver, any
+//! Safari before 26, Firefox on Linux, a blocklisted driver, any
 //! headless browser — and until it was given this surface it was three `expect`s
 //! in `render::init`, which killed the startup task and left the chrome standing
 //! over a blank canvas with the explanation in the console.
@@ -142,8 +142,8 @@ fn NoGpu(why: crate::render::StartupFailure) -> Element {
                 "Stark paints on the GPU through WebGPU, and this browser either \
                  doesn\u{2019}t have it or isn\u{2019}t allowed to use it. Nothing \
                  has been lost \u{2014} the canvas never opened. Chrome, Edge and \
-                 Safari 26 have WebGPU on by default; Firefox needs \
-                 dom.webgpu.enabled set in about:config."
+                 Safari 26 have WebGPU on by default, and so does Firefox on \
+                 Windows and on Macs with Apple chips."
             }
 
             // What the browser said, in the same small dim line the lost-device

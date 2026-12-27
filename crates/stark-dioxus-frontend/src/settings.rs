@@ -111,6 +111,13 @@ pub fn SettingsModal(on_close: EventHandler<()>) -> Element {
                 onchange: move |v| prefs::set(state, |p| p.fast_commit = v),
             }
             SettingToggle {
+                id: "scroll-pans",
+                label: "Scroll to move the canvas",
+                description: "For trackpads: two-finger scrolling moves the canvas, and pinching zooms. With a mouse, hold Ctrl and turn the wheel to zoom.",
+                checked: view.scroll_pans,
+                onchange: move |v| prefs::set(state, |p| p.scroll_pans = v),
+            }
+            SettingToggle {
                 id: "full-resolution",
                 label: "Sharp canvas",
                 description: "Draw the canvas at your screen\u{2019}s full resolution. Turn this off if painting feels slow: the picture gets softer, and each frame can be as little as a quarter of the work.",
@@ -224,6 +231,8 @@ fn SettingSlider(
                 }
                 div { class: "setting-desc", "{description}" }
                 SliderTrack {
+                    label: label,
+                    readout: steps[at].1.to_string(),
                     id: id.clone(),
                     class: "setting-slider",
                     min: 0.0,

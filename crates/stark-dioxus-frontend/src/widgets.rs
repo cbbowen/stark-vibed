@@ -111,7 +111,18 @@ pub fn Slider(
         SliderShape::Row | SliderShape::Knob => (title, None),
     };
     let track = rsx! {
-        SliderTrack { min, max, value, step, title: track_title, disabled, oninput, onsettle }
+        SliderTrack {
+            label: label,
+            readout: readout.clone(),
+            min,
+            max,
+            value,
+            step,
+            title: track_title,
+            disabled,
+            oninput,
+            onsettle,
+        }
     };
     match shape {
         SliderShape::Row => rsx! {
@@ -150,6 +161,12 @@ fn figure(readout: Option<String>) -> Option<Element> {
 /// why). Drawn bare only by a settings row, whose `<label for>` points at `id`.
 #[component]
 pub fn SliderTrack(
+    /// What it is called to a screen reader. The words beside a track are not its
+    /// `<label>`, and minimal mode hides them.
+    label: String,
+    /// Its value as the user reads it, where that is not the number itself.
+    #[props(default)]
+    readout: Option<String>,
     min: f32,
     max: f32,
     value: f32,
@@ -174,6 +191,8 @@ pub fn SliderTrack(
             style: slider_fill(min, max, value),
             r#type: "range", min: "{min}", max: "{max}", step, value: "{value}",
             title,
+            aria_label: label,
+            aria_valuetext: readout,
             disabled,
             oninput: move |e| {
                 if let Ok(v) = e.value().parse::<f32>() { oninput.call(v); }
@@ -835,8 +854,8 @@ mod tests {
     fn a_track_wears_slider_beside_its_own_class() {
         fn app() -> Element {
             rsx! {
-                SliderTrack { min: 0.0, max: 1.0, value: 0.5, class: "setting-slider", oninput: |_| {} }
-                SliderTrack { min: 0.0, max: 1.0, value: 0.5, oninput: |_| {} }
+                SliderTrack { label: "Size", min: 0.0, max: 1.0, value: 0.5, class: "setting-slider", oninput: |_| {} }
+                SliderTrack { label: "Size", min: 0.0, max: 1.0, value: 0.5, oninput: |_| {} }
             }
         }
         assert_eq!(
