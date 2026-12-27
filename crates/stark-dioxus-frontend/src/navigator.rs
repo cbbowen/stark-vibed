@@ -146,11 +146,13 @@ fn draw_overview(state: AppState, frame: Option<LayerId>) -> Option<Overview> {
     // runs from a render and from the mount handler, either of which publishing
     // would be a component asking to be re-rendered while rendering.
     crate::state::with_engine_quiet(state, |r| {
-        let fit = ExportScale::Fit(Extent2::new(MAX_WIDTH, MAX_HEIGHT));
+        // Drawn as fine as the painting canvas is, in a box measured in CSS px.
+        let density = r.density();
+        let edge = |css: u32| (css as f32 * density).round() as u32;
+        let fit = ExportScale::Fit(Extent2::new(edge(MAX_WIDTH), edge(MAX_HEIGHT)));
         let plan = r.desk.engine().export_plan(frame, fit).ok()?;
-        // Scale 1.0: this surface is presented 1:1, like the painting canvas, which
-        // ignores `devicePixelRatio` too.
-        r.paint_overview(&plan).then(|| Overview::of(&plan, 1.0))
+        r.paint_overview(&plan)
+            .then(|| Overview::of(&plan, density))
     })
     .flatten()
 }
@@ -327,8 +329,8 @@ pub fn NavigatorOverlay() -> Element {
     // render lands the marker is simply absent.
     let placed = over().map(|o| viewport_style(o, view));
 
-    // Where a press in the miniature points, in canvas space. The surface is
-    // presented 1:1, so the element's own coordinates are the picture's — and a
+    // Where a press in the miniature points, in canvas space. The element
+    // is the picture's box, so its own coordinates are the picture's — and a
     // drag that leaves the box is held to the piece's edge, as it is natively
     // (`Overview::target`).
     let target = move |e: &Event<PointerData>| {
@@ -418,6 +420,9 @@ pub fn NavigatorOverlay() -> Element {
 
                 canvas {
                     class: "nav-thumb",
+                    // Its buffer is finer than its box on a dense display, so the box is
+                    // said rather than taken from the buffer.
+                    style: over().map(|o| format!("width: {}px; height: {}px", o.width, o.height)),
                     // This canvas *is* the render target, so mounting it is what gives
                     // the engine somewhere to draw — and every remount needs a fresh
                     // surface, since the element the old one was bound to went with the

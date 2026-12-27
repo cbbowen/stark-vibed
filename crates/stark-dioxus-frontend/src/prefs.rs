@@ -77,6 +77,7 @@ fn apply(state: AppState, change: impl FnOnce(&mut Prefs)) -> bool {
         tips,
         history_budget: _,
         fast_commit: _,
+        full_resolution,
         hdr,
     } = now;
     // With no engine, `load_engine` pushes these later. Skipped rather than dispatched,
@@ -94,6 +95,9 @@ fn apply(state: AppState, change: impl FnOnce(&mut Prefs)) -> bool {
     }
     if hdr != was.hdr {
         crate::panels::lighting::apply_output(state);
+    }
+    if full_resolution != was.full_resolution {
+        crate::state::resync_canvas(state);
     }
     if chrome_hiding != was.chrome_hiding {
         // Switching hiding off unmounts what would wake a sleeping stack.

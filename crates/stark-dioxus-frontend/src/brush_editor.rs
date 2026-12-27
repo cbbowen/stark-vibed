@@ -313,7 +313,7 @@ pub fn BrushEditorModal(on_close: EventHandler<()>) -> Element {
                     onmounted: move |_| { spawn(init_preview(state, preview)); },
                     onresize: move |e| {
                         if let Ok(size) = e.get_content_box_size() {
-                            resize_preview(state, preview, size.width as u32, size.height as u32);
+                            resize_preview(state, preview, size.width as f32, size.height as f32);
                         }
                     },
                     onpointerdown: move |e| {
@@ -930,14 +930,13 @@ fn edit(
 /// running the length of the column instead of ending short of it. A stroke the
 /// user drew is left exactly where they drew it: it is theirs, and it is in
 /// canvas space, so it survives the resize untouched.
-fn resize_preview(state: AppState, mut preview: Preview, width: u32, height: u32) {
+fn resize_preview(state: AppState, mut preview: Preview, width: f32, height: f32) {
     let mut renderer = preview.renderer;
     let mut guard = renderer.write();
     let Some(r) = guard.as_mut() else { return };
-    if r.size() == (width, height) {
+    if !r.resize(width, height) {
         return;
     }
-    r.resize(width, height);
     let (w, h) = (r.size().0 as f32, r.size().1 as f32);
     let view = r.desk.engine().view();
     drop(guard);

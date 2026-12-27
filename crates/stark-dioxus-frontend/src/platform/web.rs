@@ -38,11 +38,13 @@ pub fn install_tracing() {
 pub struct Canvas(web_sys::HtmlCanvasElement);
 
 impl Canvas {
-    /// The element's (not the window's) laid-out size in CSS px, at least 1.
-    pub fn laid_out_size(&self) -> (u32, u32) {
+    /// The element's (not the window's) laid-out size in CSS px, at least 1. Not whole
+    /// where the display's density is not: the box is a whole number of *device* px.
+    pub fn laid_out_size(&self) -> (f32, f32) {
+        let laid_out = self.0.get_bounding_client_rect();
         (
-            self.0.client_width().max(1) as u32,
-            self.0.client_height().max(1) as u32,
+            laid_out.width().max(1.0) as f32,
+            laid_out.height().max(1.0) as f32,
         )
     }
 
@@ -660,6 +662,35 @@ pub fn device_pixel_ratio() -> f32 {
         .map(|w| w.device_pixel_ratio() as f32)
         .filter(|r| r.is_finite() && *r > 0.0)
         .unwrap_or(1.0)
+}
+
+/// Run `handler` whenever [`device_pixel_ratio`] moves: the window dragged to another
+/// display, or the page zoomed.
+///
+/// There is no event for it, only a media query that stops matching, so each change arms
+/// a query for the ratio it moved to.
+pub fn on_density_change(handler: impl Fn() + 'static) {
+    watch_density(std::rc::Rc::new(handler));
+}
+
+fn watch_density(handler: std::rc::Rc<dyn Fn()>) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+
+    let query = format!("(resolution: {}dppx)", device_pixel_ratio());
+    let Some(matching) = web_sys::window().and_then(|w| w.match_media(&query).ok().flatten())
+    else {
+        return;
+    };
+    // The handler owns the query it hangs off: nothing else holds one, and a query nobody
+    // holds may be collected with its handler still waiting.
+    let held = matching.clone();
+    let moved = Closure::once_into_js(move || {
+        held.set_onchange(None);
+        handler();
+        watch_density(handler);
+    });
+    matching.set_onchange(Some(moved.unchecked_ref()));
 }
 
 /// Seconds on a **monotonic** clock, which `stark-engine` does not own (§17.5).
