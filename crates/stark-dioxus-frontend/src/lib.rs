@@ -47,6 +47,7 @@ mod layout;
 mod library;
 mod modes;
 mod navigator;
+mod notices;
 mod overlays;
 mod panels;
 mod platform;
@@ -55,6 +56,7 @@ mod presets;
 mod preview;
 mod rail;
 mod records;
+mod recovery;
 mod render;
 mod settings;
 mod shapes;
@@ -135,6 +137,9 @@ fn app() -> Element {
     // signals, so it wants no engine and cannot be left unbound by a start that
     // fails before there is one.
     use_hook(|| files::guard_unload(state));
+    // And for the endings nobody is asked about, a copy of the unsaved painting in this
+    // browser, offered back by the next start (`crate::recovery`).
+    recovery::use_recovery(state);
 
     use_hook(|| startup::load_records(state));
 
@@ -351,6 +356,9 @@ fn app() -> Element {
             // is drawn over the rest (`crate::dialogs`). Each is mounted only while
             // open, so it opens fresh.
             DialogStack {}
+
+            // What failed with no surface of its own to say it on (`crate::notices`).
+            notices::Notices {}
 
             // Last, and over everything: the GPU has died and the canvas is showing
             // its final frame (§5, `crate::failure`). It gates on its own read of

@@ -26,6 +26,7 @@ use stark_ui::assets;
 use stark_ui::brush_config::{BrushEffectType, SIZE_STEP, step_size};
 use stark_ui::commands::{Bindings, Command, Gates, Lit, PickScope, VisibilityToggle, admit};
 use stark_ui::drags::{DragAction, DragBindings, DragButton};
+use stark_ui::files::{Consent, Leaving};
 use stark_ui::input;
 use stark_ui::keys::Mods;
 use stark_ui::lighting as light;
@@ -84,6 +85,9 @@ impl From<Notice> for Notification {
         }
     }
 }
+
+/// What to do once the painting may be left ([`Canvas::leaving`]).
+type Then = Box<dyn FnOnce(&mut Canvas, Consent, &mut Window, &mut Context<'_, Canvas>)>;
 
 /// What a press took hold of.
 enum Held {
@@ -309,6 +313,9 @@ pub struct Canvas {
     /// cancels when it is dropped, and a save dropped mid-dialog is a file the user
     /// asked for and did not get.
     file_task: Option<wgpui::Task<()>>,
+    /// What was waiting on the painting being saved, if the save in flight was the answer
+    /// to [`Canvas::leaving`]. Dropped by a save that is called off or fails.
+    after_save: Option<(Leaving, Then)>,
     /// Which groups this client has folded away. The panel's own state, not the
     /// document's: a collaborator's fold is theirs (§17.4).
     collapsed: std::collections::HashSet<stark_model::document::LayerId>,
@@ -487,6 +494,7 @@ impl Canvas {
             notice: failure.map(Notice::Failed),
             searching: false,
             file_task: None,
+            after_save: None,
             collapsed: std::collections::HashSet::new(),
             clock,
             epoch,
@@ -1668,6 +1676,90 @@ impl Canvas {
             .is_some_and(|o| stark_ui::files::unsaved(o.edited, o.doc_revision, self.written))
     }
 
+    /// Do `then` if the painting on the canvas can be left without losing work; otherwise
+    /// ask what becomes of it first, and do `then` unless the answer is to stay.
+    ///
+    /// [`replace`](Self::replace) takes the [`Consent`] this hands over, so nothing puts
+    /// another document here without coming through it.
+    fn before_leaving(
+        &mut self,
+        about: Leaving,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+        then: Then,
+    ) {
+        if let Some(consent) = Consent::unasked(self.unsaved()) {
+            return then(self, consent, window, cx);
+        }
+        // Whatever dialog is open is about the painting being left, or is this question
+        // already: the close button works over a dialog, and pressing it twice is not two
+        // questions.
+        window.close_all_dialogs(cx);
+        let this = cx.weak_entity();
+        // The dialog is built again every frame, and its answer is given once.
+        let then = std::rc::Rc::new(std::cell::Cell::new(Some(then)));
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (saving, saved) = (this.clone(), then.clone());
+            let (discarding, discarded) = (this.clone(), then.clone());
+            let discard = move |_: &wgpui::ClickEvent, window: &mut Window, cx: &mut wgpui::App| {
+                window.close_dialog(cx);
+                let Some(then) = discarded.take() else { return };
+                let _ = discarding.update(cx, |this, cx| {
+                    this.take_focus(window, cx);
+                    then(this, Consent::answered(), window, cx);
+                });
+            };
+            dialog
+                .title(Leaving::TITLE)
+                .child(about.warning())
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            DialogClose::new().child(Button::new("cancel").label(Leaving::CANCEL)),
+                        )
+                        .child(
+                            Button::new("discard")
+                                .label(Leaving::DISCARD)
+                                .on_click(discard),
+                        )
+                        .child(
+                            DialogAction::new()
+                                .child(Button::new("save").label(Leaving::SAVE).primary()),
+                        ),
+                )
+                .on_ok(move |_, window, cx| {
+                    if let Some(then) = saved.take() {
+                        let _ = saving.update(cx, |this, cx| {
+                            this.take_focus(window, cx);
+                            this.after_save = Some((about, then));
+                            this.save(window, cx);
+                        });
+                    }
+                    true
+                })
+        });
+        self.repaint(cx);
+    }
+
+    /// The window has been asked to close: whether it may now. `false` leaves it open with
+    /// the question up, and the answer closes it.
+    pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> bool {
+        // Where the window ends up is worth keeping, and the moment it is *worth writing*
+        // is once: a record saved as the bounds change would be a file written per frame
+        // of a resize drag.
+        crate::window::remember(window.window_bounds());
+        if !self.unsaved() {
+            return true;
+        }
+        self.before_leaving(
+            Leaving::Close,
+            window,
+            cx,
+            Box::new(|_, _, window, _| window.remove_window()),
+        );
+        false
+    }
+
     /// Write the document, asking for a path unless this window already has one.
     ///
     /// Saving *over* the file you opened is the first thing a real path buys — the web
@@ -1677,6 +1769,7 @@ impl Canvas {
     /// out of step for a dialog (§25).
     fn save(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(r) = self.renderer.as_ref() else {
+            self.after_save = None;
             return;
         };
         let bytes = match files::save_bytes(r) {
@@ -1780,17 +1873,19 @@ impl Canvas {
     /// a known path and the three that wait on a dialog all end here, so what a
     /// success does to the title and the clean/dirty mark is written once.
     fn settle(&mut self, done: Done, window: &mut Window, cx: &mut Context<'_, Self>) {
+        // Taken whatever happened: only a save that landed carries on with what waited.
+        let waiting = self.after_save.take();
         match done {
             Done::Saved { path, revision } => {
                 self.path = Some(path);
                 self.written = revision;
-            }
-            Done::Opened { path, bytes } => {
-                if self.load(&bytes) {
-                    self.path = Some(path);
-                    self.written = self.revision();
+                if let Some((about, then)) = waiting {
+                    // Asked again rather than assumed: a stroke laid while the path dialog
+                    // was up is work the file does not hold.
+                    self.before_leaving(about, window, cx, then);
                 }
             }
+            Done::Opened { path, bytes } => self.load(path, &bytes, window, cx),
             // A picture is not the document, but it is a copy of the work — so it
             // settles the same question the unsaved guard asks (§15.6).
             Done::Exported { revision } => self.written = revision,
@@ -1801,17 +1896,23 @@ impl Canvas {
         self.repaint(cx);
     }
 
-    /// Replay a loaded log over the open document (§8); `false` if it was refused.
-    fn load(&mut self, bytes: &[u8]) -> bool {
+    /// Replay a loaded log over the open document (§8), once that document may be left.
+    ///
+    /// Everything that can refuse the file is asked first, so nobody is made to choose what
+    /// becomes of their painting over a file that was never going to open.
+    fn load(
+        &mut self,
+        path: std::path::PathBuf,
+        bytes: &[u8],
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let file = match stark_model::DocumentFile::from_bytes(bytes) {
             Ok(file) => file,
-            Err(e) => {
-                self.report(format!("could not open that file: {e}"));
-                return false;
-            }
+            Err(e) => return self.report(format!("could not open that file: {e}")),
         };
         let Some(r) = self.renderer.as_ref() else {
-            return false;
+            return;
         };
         // What the file names but does not carry. A lean file leaves out content it
         // expects the opener to have (§8's version 6), and this build **has** it: the
@@ -1823,23 +1924,34 @@ impl Canvas {
         // refused file cost nothing (§6.4).
         let (owed, missing) = collab::shipped(&r.desk.engine().unresolved_content(&file));
         if !missing.is_empty() {
-            self.report("that painting uses content this build does not carry".to_string());
-            return false;
+            return self.report("that painting uses content this build does not carry".to_string());
         }
-        match self.replace(Replacement::Open(&file), &owed) {
-            // An open skips nothing: a failed install refuses it instead.
-            Some(Ok(_)) => true,
-            Some(Err(e)) => {
-                self.report(format!("could not open that painting: {e}"));
-                false
-            }
-            None => false,
-        }
+        self.before_leaving(
+            Leaving::Open,
+            window,
+            cx,
+            Box::new(move |this, consent, window, cx| {
+                match this.replace(consent, Replacement::Open(&file), &owed) {
+                    // An open skips nothing: a failed install refuses it instead.
+                    Some(Ok(_)) => {
+                        this.path = Some(path);
+                        this.written = this.revision();
+                    }
+                    Some(Err(e)) => this.report(format!("could not open that painting: {e}")),
+                    None => {}
+                }
+                this.retitle(window);
+                this.repaint(cx);
+            }),
+        );
     }
 
     /// Replace the document through the desk, and take in what that answers — the one
     /// place this window replaces one. `None` with no renderer; otherwise what
     /// [`Desk::replace`] said, less the projection, which is taken here.
+    ///
+    /// `_consent` is what [`before_leaving`](Self::before_leaving) hands over, taken so that no caller can
+    /// reach this without the unsaved painting having been asked about.
     ///
     /// **Leaves any live session first**, even when the replacement is then refused, as
     /// the web app's door does: a replaced engine authors solo, but the pump would go on
@@ -1847,6 +1959,7 @@ impl Canvas {
     /// its session is installed only after this returns.
     fn replace(
         &mut self,
+        _consent: Consent,
         replacement: Replacement<'_>,
         owed: &[(AssetNeed, &[u8])],
     ) -> Option<stark_engine::Result<Vec<(AssetNeed, stark_engine::EngineError)>>> {
@@ -2103,10 +2216,35 @@ impl Canvas {
             self.report("that is not a session link".to_string());
             return self.repaint(cx);
         }
+        // Before dialing rather than when the document arrives: a session joined and then
+        // declined would have announced this client to everyone in it. Deferred, so the
+        // dialog this answers has closed before a question can open in its place.
+        cx.defer_in(window, move |this, window, cx| {
+            this.before_leaving(
+                Leaving::Join,
+                window,
+                cx,
+                Box::new(move |this, consent, window, cx| this.dial(link, consent, window, cx)),
+            );
+        });
+    }
+
+    /// Dial the session a link names, with leave to replace the document by it.
+    fn dial(
+        &mut self,
+        link: String,
+        consent: Consent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        // Another act may have taken the session's place while the question stood.
+        if self.collab.phase != stark_ui::collab::Phase::Solo {
+            return;
+        }
         self.collab.phase = stark_ui::collab::Phase::Connecting;
         self.say("joining\u{2026}".to_string());
         self.collab.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let done = collab::join(link).await;
+            let done = collab::join(link, consent).await;
             let _ = this.update_in(cx, |this, window, cx| this.settle_session(done, window, cx));
         }));
         self.repaint(cx);
@@ -2135,8 +2273,9 @@ impl Canvas {
                 events,
                 file,
                 owed,
+                consent,
             } => {
-                let Some(skipped) = self.take_session_document(&file, &owed) else {
+                let Some(skipped) = self.take_session_document(&file, &owed, consent) else {
                     // Refused, with the painting on screen untouched and the reason
                     // already reported. Dropping the session is what ends it.
                     self.collab.phase = stark_ui::collab::Phase::Solo;
@@ -2193,6 +2332,7 @@ impl Canvas {
         &mut self,
         file: &stark_model::DocumentFile,
         owed: &[AssetNeed],
+        consent: Consent,
     ) -> Option<Vec<String>> {
         let id = crate::identity::get();
         let (carried, missing) = collab::shipped(owed);
@@ -2201,7 +2341,7 @@ impl Canvas {
         // Fallible, and refused before anything of this client's own document has been
         // disturbed. A session painted in a color space this build lacks is a fact
         // about *this build*, not about the link (§6.7).
-        match self.replace(Replacement::Join(file, identity), &carried)? {
+        match self.replace(consent, Replacement::Join(file, identity), &carried)? {
             Ok(skipped) => Some(
                 missing
                     .into_iter()

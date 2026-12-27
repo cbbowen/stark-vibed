@@ -125,18 +125,18 @@ fn main() {
                     ..Default::default()
                 },
                 |window, cx| {
-                    // Where the window ends up is worth keeping, and the moment it is
-                    // *worth writing* is once: a record saved as the bounds change would
-                    // be a file written per frame of a resize drag.
-                    window.on_window_should_close(cx, |window, _cx| {
-                        window::remember(window.window_bounds());
-                        true
-                    });
                     // The widget layer's root wraps the view (§11.1): dialogs,
                     // notifications and sheets are layers it renders over whatever
                     // it holds, so a window has one of these at the top or none of
                     // those anywhere.
                     let canvas = cx.new(|cx| Canvas::new(window, cx));
+                    // The view's to answer, because whether closing loses anything is.
+                    let closing = canvas.downgrade();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        closing
+                            .update(cx, |canvas, cx| canvas.may_close(window, cx))
+                            .unwrap_or(true)
+                    });
                     theme::install(window, cx);
                     cx.new(|cx| Root::new(canvas, window, cx))
                 },

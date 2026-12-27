@@ -51,7 +51,7 @@ use crate::commands;
 use crate::icons::icon;
 use crate::library;
 use crate::panels::brush::{set_orientation, set_shape};
-use crate::platform::{capture_pointer, pick_file, sleep_ms};
+use crate::platform::{capture_pointer, sleep_ms};
 use crate::presets;
 use crate::render::Renderer;
 use crate::state::{AppState, update_brush, use_obs};
@@ -710,7 +710,7 @@ fn ShapeGallery() -> Element {
             },
             onremove: move |id| crate::shapes::remove(state, id),
             onimport: move |()| {
-                pick_file("image/*", move |name, bytes| {
+                crate::files::pick(state, "image/*", move |name, bytes| {
                     library::import_file::<Shapes>(state, name, bytes, crate::shapes::select);
                 });
             },

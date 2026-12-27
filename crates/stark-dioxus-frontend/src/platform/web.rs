@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 use stark_ui::assets::Decoded;
 use stark_ui::storage::BlobRead;
 
-use super::{Coalesced, ElementBox, RawPointer};
+use super::{Coalesced, ElementBox, PickedFile, RawPointer};
 
 /// Report a panic on the console. Without this a panic in wasm surfaces as an
 /// `unreachable` trap, with its message lost.
@@ -442,6 +442,87 @@ pub fn on_before_unload(confirm: impl Fn() -> bool + 'static) {
     );
 }
 
+/// Run `handler` whenever the page stops being visible: another tab, a minimized window,
+/// a phone's app switcher, or the page going away.
+///
+/// The last event a page is sure to get. A mobile browser discards a hidden tab with no
+/// further word, and `beforeunload` does not fire there at all.
+pub fn on_page_hidden(mut handler: impl FnMut() + 'static) {
+    // Fired at the document, and it bubbles.
+    listen("visibilitychange", false, move |_: web_sys::Event| {
+        let hidden = web_sys::window()
+            .and_then(|w| w.document())
+            .is_some_and(|d| d.hidden());
+        if hidden {
+            handler();
+        }
+    });
+}
+
+/// `navigator.locks`, and one of its methods.
+///
+/// Through reflection: `web-sys` has the Web Locks API only behind
+/// `web_sys_unstable_apis`, a whole-build `RUSTFLAGS` change.
+fn lock_manager(method: &str) -> Option<(wasm_bindgen::JsValue, js_sys::Function)> {
+    use wasm_bindgen::{JsCast, JsValue};
+
+    let navigator = web_sys::window()?.navigator();
+    let locks = js_sys::Reflect::get(&navigator, &JsValue::from_str("locks")).ok()?;
+    let method = js_sys::Reflect::get(&locks, &JsValue::from_str(method))
+        .ok()?
+        .dyn_into()
+        .ok()?;
+    Some((locks, method))
+}
+
+/// Hold the Web Lock `name` for the life of the page. The browser lets go of it when the
+/// page ends, however it ends. Does nothing where there is no such API.
+pub fn hold_lock(name: &str) {
+    use wasm_bindgen::closure::Closure;
+    use wasm_bindgen::{JsCast, JsValue};
+
+    let Some((locks, request)) = lock_manager("request") else {
+        return;
+    };
+    // Held until the promise this answers settles, which it never does.
+    let held = Closure::<dyn FnMut() -> js_sys::Promise>::new(|| {
+        js_sys::Promise::new(&mut |_resolve, _reject| {})
+    });
+    if let Err(e) = request.call2(
+        &locks,
+        &JsValue::from_str(name),
+        held.as_ref().unchecked_ref(),
+    ) {
+        tracing::warn!("could not hold a lock ({})", reason(&e));
+    }
+    held.forget();
+}
+
+/// The name of every Web Lock held by any page of this origin. Empty where the browser
+/// will not say.
+pub async fn held_locks() -> Vec<String> {
+    use wasm_bindgen::{JsCast, JsValue};
+
+    async fn held() -> Result<js_sys::Array, JsValue> {
+        let (locks, query) = lock_manager("query").ok_or("no Web Locks in this browser")?;
+        let promise = query.call0(&locks)?.dyn_into::<js_sys::Promise>()?;
+        let snapshot = wasm_bindgen_futures::JsFuture::from(promise).await?;
+        js_sys::Reflect::get(&snapshot, &JsValue::from_str("held"))?.dyn_into()
+    }
+
+    match held().await {
+        Ok(held) => held
+            .iter()
+            .filter_map(|lock| js_sys::Reflect::get(&lock, &JsValue::from_str("name")).ok())
+            .filter_map(|name| name.as_string())
+            .collect(),
+        Err(e) => {
+            tracing::warn!("could not ask which tabs are open ({})", reason(&e));
+            Vec::new()
+        }
+    }
+}
+
 /// Run `handler` **inside** the next animation-frame callback, ahead of the browser's
 /// rendering steps, so its work lands in that frame.
 ///
@@ -591,6 +672,12 @@ pub fn now_seconds() -> f64 {
         .and_then(|w| w.performance())
         .map_or_else(js_sys::Date::now, |p| p.now())
         / 1000.0
+}
+
+/// Milliseconds since the Unix epoch, off a clock the user can set. Only for saying when
+/// something happened, and across page loads; a duration is [`now_seconds`]'s.
+pub fn wall_clock_ms() -> f64 {
+    js_sys::Date::now()
 }
 
 /// The page URL's fragment, without its leading `#`.
@@ -1004,14 +1091,15 @@ pub fn download_bytes(bytes: &[u8], filename: &str, mime: &str) -> Result<(), St
     Ok(())
 }
 
-/// Ask the user for a file and hand its name and bytes to `on_file`.
+/// Ask the user for a file and hand its name and bytes to `on_file`, or why they would not
+/// read. Nothing is handed over by a picker the user called off.
 ///
 /// Clicks a detached `<input type=file>`. The click must happen inside the user
 /// gesture that asked for it, so call this straight from the handler, not from a task.
 /// The change closure outlives this call, so it is handed to JS as a one-shot
 /// (`Closure::once_into_js`): a detached input that is clicked once changes at most once,
 /// and the closure frees itself when it runs. Only a cancelled picker leaves it behind.
-pub fn pick_file(accept: &str, on_file: impl FnOnce(String, Vec<u8>) + 'static) {
+pub fn pick_file(accept: &str, on_file: impl FnOnce(PickedFile) + 'static) {
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
 
@@ -1034,15 +1122,17 @@ pub fn pick_file(accept: &str, on_file: impl FnOnce(String, Vec<u8>) + 'static) 
             return;
         };
         wasm_bindgen_futures::spawn_local(async move {
-            let name = file.name();
-            match read_file(file).await {
-                Ok(bytes) => on_file(name, bytes),
-                Err(reason) => tracing::error!(name, reason, "the chosen file could not be read"),
-            }
+            on_file(read_named(file).await);
         });
     });
     input.set_onchange(Some(on_change.unchecked_ref()));
     input.click();
+}
+
+/// A file's name and bytes, or the browser's reason for not reading them.
+async fn read_named(file: web_sys::File) -> PickedFile {
+    let name = file.name();
+    Ok((name, read_file(file).await?))
 }
 
 /// A file's bytes, or the browser's reason for not reading them.
@@ -1069,7 +1159,7 @@ fn reason(e: &wasm_bindgen::JsValue) -> String {
     }
 }
 
-/// Hand `on_file` whatever file the OS launched the app with — the manifest's
+/// Hand `on_file` whatever file the OS launched the app with, or why it would not read — the manifest's
 /// `file_handlers` (§11, [`crate::files::bind_file_launch`]).
 ///
 /// Through reflection: `launchQueue` is not in `web-sys`, and the file handle is only
@@ -1078,7 +1168,7 @@ fn reason(e: &wasm_bindgen::JsValue) -> String {
 ///
 /// Setting the consumer delivers launches already queued, so call this only once the
 /// handler can act. It may fire more than once (`focus-existing`).
-pub fn on_file_launch(on_file: impl Fn(String, Vec<u8>) + 'static) {
+pub fn on_file_launch(on_file: impl Fn(PickedFile) + 'static) {
     use wasm_bindgen::JsCast;
     use wasm_bindgen::JsValue;
     use wasm_bindgen::closure::Closure;
@@ -1089,6 +1179,24 @@ pub fn on_file_launch(on_file: impl Fn(String, Vec<u8>) + 'static) {
             .ok()?
             .dyn_into()
             .ok()
+    }
+
+    /// The file behind a launch's handle.
+    async fn launched(handle: JsValue) -> PickedFile {
+        const NOT_A_FILE: &str = "the browser handed over something that is not a file";
+        let promise = method(&handle, "getFile")
+            .ok_or(NOT_A_FILE)?
+            .call0(&handle)
+            .map_err(|e| reason(&e))?
+            .dyn_into::<js_sys::Promise>()
+            .map_err(|_| NOT_A_FILE)?;
+        // Usually permission: a stale handle replayed later may have lost it.
+        let file = wasm_bindgen_futures::JsFuture::from(promise)
+            .await
+            .map_err(|e| reason(&e))?
+            .dyn_into::<web_sys::File>()
+            .map_err(|_| NOT_A_FILE)?;
+        read_named(file).await
     }
 
     let Some(window) = web_sys::window() else {
@@ -1116,29 +1224,7 @@ pub fn on_file_launch(on_file: impl Fn(String, Vec<u8>) + 'static) {
         };
         let on_file = on_file.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let Some(get_file) = method(&handle, "getFile") else {
-                return;
-            };
-            let Ok(promise) = get_file.call0(&handle) else {
-                return tracing::error!("could not read the launched file");
-            };
-            let Ok(promise) = promise.dyn_into::<js_sys::Promise>() else {
-                return;
-            };
-            let Ok(file) = wasm_bindgen_futures::JsFuture::from(promise).await else {
-                // Usually permission: a stale handle replayed later may have lost it.
-                return tracing::error!("the launched file could not be opened");
-            };
-            let Ok(file) = file.dyn_into::<web_sys::File>() else {
-                return;
-            };
-            let name = file.name();
-            match read_file(file).await {
-                Ok(bytes) => on_file(name, bytes),
-                Err(reason) => {
-                    tracing::error!(name, reason, "the launched file could not be read");
-                }
-            }
+            on_file(launched(handle).await);
         });
     });
     let _ = set_consumer.call1(&queue, consumer.as_ref().unchecked_ref());
@@ -1221,13 +1307,13 @@ pub async fn decode_image(bytes: Vec<u8>) -> Result<Decoded, String> {
     decode_to_canvas(bytes, stark_assetid::MAX_PICTURE_DIM).await
 }
 
-/// Hand `handler` the bytes of the first image on the clipboard whenever one is
-/// pasted into the page, except into a text field ([`on_text_entry`]).
+/// Hand `handler` the bytes of the first image on the clipboard, or why they would not
+/// read, whenever one is pasted into the page, except into a text field ([`on_text_entry`]).
 ///
 /// The `paste` event rather than `navigator.clipboard.read()`: the event needs no
 /// permission, while the async read prompts in Chrome and lacks image support in some
 /// engines.
-pub fn on_window_paste(handler: impl Fn(Vec<u8>) + 'static) {
+pub fn on_window_paste(handler: impl Fn(Result<Vec<u8>, String>) + 'static) {
     // Shared: each paste spawns a task that needs its own handle.
     let handler = std::rc::Rc::new(handler);
     listen("paste", false, move |e: web_sys::ClipboardEvent| {
@@ -1251,13 +1337,7 @@ pub fn on_window_paste(handler: impl Fn(Vec<u8>) + 'static) {
         e.prevent_default();
         let handler = handler.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let name = file.name();
-            match read_file(file).await {
-                Ok(bytes) => handler(bytes),
-                Err(reason) => {
-                    tracing::error!(name, reason, "the pasted image could not be read");
-                }
-            }
+            handler(read_file(file).await);
         });
     });
 }

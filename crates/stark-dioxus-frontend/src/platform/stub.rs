@@ -10,7 +10,7 @@ use dioxus::prelude::*;
 use stark_ui::assets::Decoded;
 use stark_ui::storage::BlobRead;
 
-use super::{Coalesced, ElementBox, RawPointer};
+use super::{Coalesced, ElementBox, PickedFile, RawPointer};
 
 #[derive(Clone)]
 pub struct Canvas;
@@ -117,6 +117,14 @@ pub fn on_window_blur(_handler: impl FnMut() + 'static) {}
 
 pub fn on_before_unload(_confirm: impl Fn() -> bool + 'static) {}
 
+pub fn on_page_hidden(_handler: impl FnMut() + 'static) {}
+
+pub fn hold_lock(_name: &str) {}
+
+pub async fn held_locks() -> Vec<String> {
+    Vec::new()
+}
+
 pub fn on_animation_frame(_handler: impl FnOnce() + 'static) {}
 
 pub fn capture_pointer(_e: &Event<PointerData>) {}
@@ -148,6 +156,10 @@ pub fn device_pixel_ratio() -> f32 {
 }
 
 pub fn now_seconds() -> f64 {
+    0.0
+}
+
+pub fn wall_clock_ms() -> f64 {
     0.0
 }
 
@@ -187,9 +199,9 @@ pub fn download_bytes(_bytes: &[u8], _filename: &str, _mime: &str) -> Result<(),
     Err("no browser to download through".to_string())
 }
 
-pub fn pick_file(_accept: &str, _on_file: impl FnOnce(String, Vec<u8>) + 'static) {}
+pub fn pick_file(_accept: &str, _on_file: impl FnOnce(PickedFile) + 'static) {}
 
-pub fn on_file_launch(_on_file: impl Fn(String, Vec<u8>) + 'static) {}
+pub fn on_file_launch(_on_file: impl Fn(PickedFile) + 'static) {}
 
 pub async fn normalize_shape_image(_bytes: Vec<u8>) -> Result<(Vec<u8>, bool), String> {
     Err("no image decoder off the web".to_string())
@@ -203,4 +215,4 @@ pub async fn decode_image(_bytes: Vec<u8>) -> Result<Decoded, String> {
     Err("no image decoder off the web".to_string())
 }
 
-pub fn on_window_paste(_handler: impl Fn(Vec<u8>) + 'static) {}
+pub fn on_window_paste(_handler: impl Fn(Result<Vec<u8>, String>) + 'static) {}
