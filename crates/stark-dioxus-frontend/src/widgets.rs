@@ -353,7 +353,7 @@ pub fn Select(
     }
 }
 
-/// A bottom bar (MODAL_DESIGN.md): its mark and name, then its controls.
+/// A bottom bar (§11): its mark and name, then its controls.
 ///
 /// While a mode composes, every bar but the mode's own (`mode`) recedes: dimmed and inert,
 /// but on screen, so the place Done and Esc return to stays in view. A bar parked behind

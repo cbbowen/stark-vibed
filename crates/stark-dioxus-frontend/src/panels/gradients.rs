@@ -203,7 +203,7 @@ fn GradientRow(entry: stark_ui::gradients::GradientEntry, active: bool) -> Eleme
     }
 }
 
-/// The trace mode's own bar, in the shared bottom column (MODAL_DESIGN.md).
+/// The trace mode's own bar, in the shared bottom column (§11).
 ///
 /// The armed chip in the pop-out used to be the mode's only standing indicator
 /// — and it closes with the pop-out the moment the catcher takes the canvas.
